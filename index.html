@@ -391,13 +391,102 @@ function suggest(tx){
  return null;
 }
 
+
+/* ============ 検索（仕訳帳・未処理・元帳） ============ */
+let journalQuery="",pendingQuery="",ledgerQuery="";
+function normText(s){return String(s==null?"":s).toLowerCase()
+ .replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/,/g,"");}
+function dateVariants(d){if(!d||d.length<10)return d||"";
+ const y=d.slice(0,4),m=d.slice(5,7),dd=d.slice(8,10);
+ return [d,d.replace(/-/g,"/"),(+m)+"/"+(+dd),m+"/"+dd,y+"/"+(+m)+"/"+(+dd),(+m)+"月"+(+dd)+"日",y+"年"+(+m)+"月"+(+dd)+"日"].join(" ");}
+function queryMatch(q,text,amounts){
+ const tokens=normText(q).split(/[\s　]+/).filter(Boolean);
+ if(!tokens.length)return true;
+ const hay=normText(text);
+ return tokens.every(tok=>{
+  const num=tok.replace(/円$/,"").replace(/^¥/,"");
+  if(/^-?\d+$/.test(num)){
+   return (amounts||[]).some(a=>String(Math.abs(Math.round(a))).includes(num.replace(/^-/,""))||String(Math.round(a))===num);
+  }
+  return hay.includes(tok);
+ });
+}
+function journalDebit(j){return j.lines.filter(l=>l.side==="借").reduce((s,l)=>s+l.amount,0);}
+function journalMatches(j,q){
+ const text=[dateVariants(j.date),j.desc,j.partner||""]
+  .concat(j.lines.flatMap(l=>[l.account,l.tax||"",l.side])).join(" ");
+ return queryMatch(q,text,j.lines.map(l=>l.amount).concat([journalDebit(j)]));
+}
+function pendingMatches(tx,q){
+ const text=[dateVariants(tx.date),tx.desc,tx.inst||"",tx.cat||"",tx.memo||""].join(" ");
+ return queryMatch(q,text,[tx.amount]);
+}
+function ledgerMatches(e,q){
+ const text=[dateVariants(e.date),e.desc,e.other,ledgerAcct].join(" ");
+ return queryMatch(q,text,[e.dr,e.cr].filter(v=>v));
+}
+function searchBox(id,value,fn,placeholder,summary){
+ return `<div class="frow"><div style="flex:1;min-width:220px"><label>検索</label>
+  <input id="${id}" type="search" value="${esc(value)}" placeholder="${esc(placeholder)}" oninput="${fn}(this.value)" style="width:100%"></div>
+  <button class="btn gray" onclick="${fn}('');const i=document.getElementById('${id}');i.value='';i.focus()">クリア</button></div>
+  <p class="mut" id="${id}Summary">${esc(summary)}</p>`;
+}
+function journalSummaryText(list,q){
+ const hit=list.filter(j=>journalMatches(j,q));
+ const total=hit.reduce((s,j)=>s+journalDebit(j),0);
+ return q.trim()?`検索結果：${hit.length}件 ／ 合計金額（借方）${yen(total)}円`:`全${list.length}件 ／ 合計金額（借方）${yen(total)}円`;
+}
+function pendingSummaryText(q){
+ const hit=S.pending.filter(tx=>pendingMatches(tx,q));
+ const total=hit.reduce((s,tx)=>s+tx.amount,0);
+ const inc=hit.filter(tx=>tx.amount>=0).reduce((s,tx)=>s+tx.amount,0);
+ const out=hit.filter(tx=>tx.amount<0).reduce((s,tx)=>s-tx.amount,0);
+ const label=q.trim()?"検索結果":"全";
+ return `${label}：${hit.length}件 ／ 合計金額 ${yen(total)}円（入金 ${yen(inc)}円／出金 ${yen(out)}円）`;
+}
+function ledgerSummaryText(entries,q){
+ const hit=entries.filter(e=>ledgerMatches(e,q));
+ const dr=hit.reduce((s,e)=>s+e.dr,0),cr=hit.reduce((s,e)=>s+e.cr,0);
+ const label=q.trim()?"検索結果":"全";
+ return `${label}：${hit.length}件 ／ 借方合計 ${yen(dr)}円 ／ 貸方合計 ${yen(cr)}円（残高欄は絞り込み前の累計）`;
+}
+function setJournalQuery(v){journalQuery=v;applyJournalSearch();}
+function applyJournalSearch(){
+ const list=S.journals.filter(j=>inYear(j.date));
+ list.forEach(j=>{const show=journalMatches(j,journalQuery);
+  document.querySelectorAll('[data-jgroup="'+j.id+'"]').forEach(r=>{r.style.display=show?"":"none";});});
+ const el=document.getElementById("journalSearchSummary");
+ if(el)el.textContent=journalSummaryText(list,journalQuery);
+ const empty=document.getElementById("journalSearchEmpty");
+ if(empty)empty.style.display=list.some(j=>journalMatches(j,journalQuery))?"none":"";
+}
+function setPendingQuery(v){pendingQuery=v;applyPendingSearch();}
+function applyPendingSearch(){
+ S.pending.forEach(tx=>{const r=document.getElementById("prow-"+tx.id);
+  if(r)r.style.display=pendingMatches(tx,pendingQuery)?"":"none";});
+ const el=document.getElementById("pendingSearchSummary");
+ if(el)el.textContent=pendingSummaryText(pendingQuery);
+ const empty=document.getElementById("pendingSearchEmpty");
+ if(empty)empty.style.display=S.pending.some(tx=>pendingMatches(tx,pendingQuery))?"none":"";
+}
+let ledgerEntries=[];
+function setLedgerQuery(v){ledgerQuery=v;applyLedgerSearch();}
+function applyLedgerSearch(){
+ ledgerEntries.forEach((e,i)=>{const r=document.getElementById("lrow-"+i);
+  if(r)r.style.display=ledgerMatches(e,ledgerQuery)?"":"none";});
+ const el=document.getElementById("ledgerSearchSummary");
+ if(el)el.textContent=ledgerSummaryText(ledgerEntries,ledgerQuery);
+ const empty=document.getElementById("ledgerSearchEmpty");
+ if(empty)empty.style.display=ledgerEntries.some(e=>ledgerMatches(e,ledgerQuery))?"none":"";
+}
+
 /* ============ 未処理取引 ============ */
 RENDER.pending=function(){
  const rows=S.pending.map(tx=>{
   const sg=suggest(tx),income=tx.amount>=0;
   const defAcct=sg?sg.account:(income?"売上高":"雑費");
   const defTax=sg?sg.tax:(income?"課税売上10%":"課税仕入10%");
-  return `<tr><td style="white-space:nowrap">${tx.date}</td>
+  return `<tr id="prow-${tx.id}"${pendingMatches(tx,pendingQuery)?"":' style="display:none"'}><td style="white-space:nowrap">${tx.date}</td>
    <td>${esc(tx.desc)}${sg?' <span class="badge">ルール提案</span>':""}${tx.dupSuspect?' <span class="badge warn">重複の可能性</span>':""}
     <div class="mut">${esc(tx.inst)} ${esc(tx.cat)} ${esc(tx.memo)}</div>
     ${tx.dupSuspect?`<div class="dupnote">同額・近日の${esc(tx.dupSuspect.kind)}あり：${esc(tx.dupSuspect.date)} ${esc(tx.dupSuspect.desc)} ${yen(tx.dupSuspect.amount)}円 ${esc(tx.dupSuspect.detail||"")}（カード明細とレシート撮影分の二重計上に注意。問題なければそのまま登録できます）</div>`:""}</td>
@@ -413,8 +502,10 @@ RENDER.pending=function(){
   <p class="mut">マネーフォワードMEの家計簿CSV（日付・内容・金額・保有金融機関・大項目・中項目・メモ・振替・ID等）を取り込みます。振替は除外、IDまたは日付＋金額＋内容＋口座で重複防止します。金額が同じで日付が前後3日以内の既存仕訳・未処理取引がある場合は「重複の可能性」として警告します（カード明細とレシート撮影分の二重計上防止）。</p>
   <input type="file" accept=".csv" onchange="importMFCSV(this)"></div>
  <div class="card"><h2>未処理取引（${S.pending.length}件）</h2>
+  ${S.pending.length?searchBox("pendingSearch",pendingQuery,"setPendingQuery","摘要・金額・日付で検索（例：報酬入金／27500／2026-08）",pendingSummaryText(pendingQuery)):""}
   ${S.pending.length?`<div class="wrap"><table><tr><th>日付</th><th>内容</th><th class="n">金額</th><th>勘定科目</th><th>税区分</th><th>取引先</th><th>事業割合</th><th>相手科目</th><th></th></tr>${rows}</table></div>`
-  :'<p class="mut">未処理取引はありません。CSVを取り込むか、データ管理からサンプルデータを投入してください。</p>'}</div>`;
+  :'<p class="mut">未処理取引はありません。CSVを取り込むか、データ管理からサンプルデータを投入してください。</p>'}
+  <p class="mut" id="pendingSearchEmpty" style="display:${S.pending.length&&!S.pending.some(tx=>pendingMatches(tx,pendingQuery))?"":"none"}">検索に一致する未処理取引はありません。</p></div>`;
 };
 function registerTx(id){
  const tx=S.pending.find(t=>t.id===id);if(!tx)return;
@@ -448,7 +539,7 @@ RENDER.journal=function(){
   const dr=j.lines.filter(l=>l.side==="借"),cr=j.lines.filter(l=>l.side==="貸");
   const n=Math.max(dr.length,cr.length);let s="";
   for(let i=0;i<n;i++){const d=dr[i],c=cr[i];
-   s+=`<tr>${i===0?`<td rowspan="${n}" style="white-space:nowrap">${j.date}</td>`:""}
+   s+=`<tr data-jgroup="${j.id}"${journalMatches(j,journalQuery)?"":' style="display:none"'}>${i===0?`<td rowspan="${n}" style="white-space:nowrap">${j.date}</td>`:""}
     <td>${d?esc(d.account):""}</td><td class="n">${d?yen(d.amount):""}</td>
     <td>${c?esc(c.account):""}</td><td class="n">${c?yen(c.amount):""}</td>
     ${i===0?`<td rowspan="${n}">${esc(j.desc)}<div class="mut">${esc(j.partner||"")}</div></td>
@@ -469,8 +560,10 @@ RENDER.journal=function(){
    <button class="btn gray" onclick="jLines++;render()">＋ 行を追加</button>
    <button class="btn gold" onclick="addJournal()">仕訳を登録</button></div></div>
  <div class="card"><h2>仕訳帳（${S.year}年・${list.length}件）</h2>
+  ${list.length?searchBox("journalSearch",journalQuery,"setJournalQuery","摘要・勘定科目・取引先・金額・日付で検索（例：報酬入金／売上高／27500／2026-08）",journalSummaryText(list,journalQuery)):""}
   ${list.length?`<div class="wrap"><table><tr><th>日付</th><th>借方科目</th><th class="n">借方金額</th><th>貸方科目</th><th class="n">貸方金額</th><th>摘要</th><th></th></tr>${rows}</table></div>`
-  :'<p class="mut">仕訳がありません。</p>'}</div>`;
+  :'<p class="mut">仕訳がありません。</p>'}
+  <p class="mut" id="journalSearchEmpty" style="display:${list.length&&!list.some(j=>journalMatches(j,journalQuery))?"":"none"}">検索に一致する仕訳はありません。</p></div>`;
 };
 function addJournal(){
  const date=document.getElementById("j-date").value;
@@ -500,15 +593,18 @@ RENDER.ledger=function(){
   j.lines.filter(l=>l.account===ledgerAcct).forEach(l=>{
    const other=j.lines.filter(x=>x!==l).map(x=>x.account).join("・");
    entries.push({date:j.date,desc:j.desc,other,dr:l.side==="借"?l.amount:0,cr:l.side==="貸"?l.amount:0});});});
+ ledgerEntries=entries;
  let bal=0;
- const rows=entries.map(e=>{bal+=e.dr-e.cr;
-  return `<tr><td>${e.date}</td><td>${esc(e.desc)}</td><td>${esc(e.other)}</td>
+ const rows=entries.map((e,i)=>{bal+=e.dr-e.cr;
+  return `<tr id="lrow-${i}"${ledgerMatches(e,ledgerQuery)?"":' style="display:none"'}><td>${e.date}</td><td>${esc(e.desc)}</td><td>${esc(e.other)}</td>
    <td class="n">${e.dr?yen(e.dr):""}</td><td class="n">${e.cr?yen(e.cr):""}</td><td class="n">${yen(bal)}</td></tr>`;}).join("");
  return `<div class="card"><h2>総勘定元帳</h2>
   <div class="frow"><div><label>勘定科目</label>
   <select onchange="ledgerAcct=this.value;render()">${acctOptions(ledgerAcct)}</select></div></div>
+  ${entries.length?searchBox("ledgerSearch",ledgerQuery,"setLedgerQuery","摘要・相手科目・金額・日付で検索",ledgerSummaryText(entries,ledgerQuery)):""}
   ${entries.length?`<div class="wrap"><table><tr><th>日付</th><th>摘要</th><th>相手科目</th><th class="n">借方</th><th class="n">貸方</th><th class="n">残高（借方−貸方）</th></tr>${rows}</table></div>`
-  :'<p class="mut">この科目の仕訳はありません。現金・普通預金を選ぶと出納帳として使えます。</p>'}</div>`;
+  :'<p class="mut">この科目の仕訳はありません。現金・普通預金を選ぶと出納帳として使えます。</p>'}
+  <p class="mut" id="ledgerSearchEmpty" style="display:${entries.length&&!entries.some(e=>ledgerMatches(e,ledgerQuery))?"":"none"}">検索に一致する明細はありません。</p></div>`;
 };
 /* ============ 損益計算書・貸借対照表 ============ */
 function plTable(){
