@@ -531,6 +531,53 @@ function registerTx(id){
 }
 function delTx(id){S.pending=S.pending.filter(t=>t.id!==id);save();render();}
 
+/* ============ 帳票取込の二重計上チェック ============ */
+// 帳票から登録した仕訳（摘要に「報酬入金」または「着手金」）について、
+// 同額・前後21日以内の別の売上系仕訳（freee取込分など）がないか照合する。
+// 同じ案件番号＋種別の仕訳が2件以上ある場合も二重登録として拾う。
+function chouhyouAudit(list){
+ const creditAccts=["売上高","雑収入","売掛金","前受金","仮受金","預り金"];
+ const imported=list.filter(j=>/(報酬入金|着手金)/.test(j.desc||""));
+ const amountOf=j=>{
+  const cr=(j.lines||[]).filter(l=>l.side==="貸"&&creditAccts.includes(l.account));
+  if(cr.length)return cr.reduce((s,l)=>s+l.amount,0);
+  return journalDebit(j);};
+ const keyOf=j=>{
+  const m=String(j.desc||"").match(/^(\S+).*?(報酬入金|着手金)/);
+  return m?m[1]+"|"+m[2]:null;};
+ const suspects=[],dupGroups=[];
+ const byKey={};
+ imported.forEach(j=>{const k=keyOf(j);if(k)(byKey[k]=byKey[k]||[]).push(j);});
+ Object.values(byKey).forEach(g=>{if(g.length>1)dupGroups.push(g);});
+ imported.forEach(j=>{
+  const amt=amountOf(j),t=Date.parse(j.date);
+  const matches=list.filter(o=>{
+   if(o===j||o.id===j.id)return false;
+   if(/(報酬入金|着手金)/.test(o.desc||""))return false;
+   if(Math.abs(Date.parse(o.date)-t)>21*86400000)return false;
+   return (o.lines||[]).some(l=>l.side==="貸"&&l.amount===amt&&creditAccts.includes(l.account));});
+  if(matches.length)suspects.push({entry:j,amount:amt,matches});});
+ return{imported,suspects,dupGroups};
+}
+function chouhyouAuditCard(list){
+ const a=chouhyouAudit(list);
+ if(!a.imported.length)return "";
+ const total=a.imported.reduce((s,j)=>s+journalDebit(j),0);
+ let body="";
+ if(!a.suspects.length&&!a.dupGroups.length){
+  body=`<p><span class="badge ok">問題なし</span> 帳票から登録した仕訳 ${a.imported.length}件（合計 ${yen(total)}円）に、同額・前後21日以内の別の売上仕訳は見つかりませんでした。二重計上の疑いはありません。</p>`;
+ }else{
+  const rows=a.suspects.map(s=>`<tr><td>${esc(s.entry.date)}</td><td>${esc(s.entry.desc)}</td>
+   <td class="n">${yen(s.amount)}</td>
+   <td>${s.matches.map(m=>esc(m.date+" "+(m.desc||""))).join("<br>")}</td></tr>`).join("");
+  const dups=a.dupGroups.map(g=>`<p class="dupnote">同じ案件の二重登録の可能性：${g.map(j=>esc(j.date+" "+j.desc+" "+yen(journalDebit(j))+"円")).join(" ／ ")}</p>`).join("");
+  body=`<p><span class="badge warn">要確認</span> 帳票から登録した仕訳 ${a.imported.length}件（合計 ${yen(total)}円）のうち ${a.suspects.length}件に、同額・前後21日以内の別の売上仕訳があります。freee取込分と二重計上になっていないか確認してください（同額の別案件の可能性もあります。自動では削除しません）。</p>
+  ${rows?`<div class="wrap"><table><tr><th>帳票取込の日付</th><th>摘要</th><th class="n">金額</th><th>同額・近日の別の仕訳</th></tr>${rows}</table></div>`:""}${dups}`;
+ }
+ return `<div class="card"><h2>帳票取込チェック（二重計上の確認）</h2>${body}
+  <p class="mut">検索欄に「報酬入金」と入れると、帳票から登録した仕訳だけを一覧できます。</p></div>`;
+}
+
 /* ============ 仕訳帳 ============ */
 let jLines=2;
 RENDER.journal=function(){
@@ -559,6 +606,7 @@ RENDER.journal=function(){
   <div class="frow" style="margin-top:10px">
    <button class="btn gray" onclick="jLines++;render()">＋ 行を追加</button>
    <button class="btn gold" onclick="addJournal()">仕訳を登録</button></div></div>
+ ${chouhyouAuditCard(list)}
  <div class="card"><h2>仕訳帳（${S.year}年・${list.length}件）</h2>
   ${list.length?searchBox("journalSearch",journalQuery,"setJournalQuery","摘要・勘定科目・取引先・金額・日付で検索（例：報酬入金／売上高／27500／2026-08）",journalSummaryText(list,journalQuery)):""}
   ${list.length?`<div class="wrap"><table><tr><th>日付</th><th>借方科目</th><th class="n">借方金額</th><th>貸方科目</th><th class="n">貸方金額</th><th>摘要</th><th></th></tr>${rows}</table></div>`
