@@ -83,8 +83,19 @@ let view="dash";
 
 /* ============ 状態 ============ */
 function blank(){return{year:new Date().getFullYear(),accounts:STD_ACCOUNTS.map(a=>({name:a[0],cat:a[1]})),
- pending:[],journals:[],rules:[],assets:[],seen:{},opening:{},tax:{start:"2026-04-01",method:"2wari"}};}
-let S=load();
+ pending:[],journals:[],rules:[],assets:[],seen:{},opening:{},seededRules:{},tax:{start:"2026-04-01",method:"2wari"}};}
+let S=load();ensureInitialRules();
+// 初期ルール: 三井住友銀行への駐車場料金の入金（16,500/17,600/19,800円）は売上ではなく預り金
+function ensureInitialRules(){
+ if(!S.seededRules)S.seededRules={};
+ if(!S.rules)S.rules=[];
+ if(!S.seededRules.parkingAzukari){
+  if(!S.rules.some(r=>r.id==="initial-parking-azukari"))
+   S.rules.unshift({id:"initial-parking-azukari",keyword:"",inst:"三井住友",
+    amounts:[16500,17600,19800],incomeOnly:true,account:"預り金",tax:"対象外",partner:"",
+    note:"駐車場料金の預かり（初期ルール）"});
+  S.seededRules.parkingAzukari=true;}
+}
 function load(){try{const r=localStorage.getItem(LS_KEY);if(r)return Object.assign(blank(),JSON.parse(r));}catch(e){}return blank();}
 function save(){localStorage.setItem(LS_KEY,JSON.stringify(S));if(typeof onLocalDataChanged==="function")onLocalDataChanged();}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7);}
@@ -386,8 +397,17 @@ function importMFCSV(input){
    (suspect?`\n※重複の可能性がある取引が${suspect}件あります。未処理一覧の「重複の可能性」表示を確認してください。`:""));
  });
 }
+function ruleMatches(r,tx){
+ if(r.incomeOnly&&!(tx.amount>0))return false;
+ if(r.amounts&&r.amounts.length&&!r.amounts.includes(Math.abs(tx.amount)))return false;
+ if(r.inst&&!String(tx.inst||"").includes(r.inst))return false;
+ if(r.keyword&&!String(tx.desc||"").includes(r.keyword))return false;
+ return !!(r.keyword||r.inst||(r.amounts&&r.amounts.length));
+}
 function suggest(tx){
- for(const r of S.rules){if(r.keyword&&tx.desc.includes(r.keyword))return r;}
+ // 金額・口座条件のあるルールを優先し、次にキーワードのみのルールを見る
+ for(const r of S.rules){if((r.amounts&&r.amounts.length||r.inst)&&ruleMatches(r,tx))return r;}
+ for(const r of S.rules){if(r.keyword&&ruleMatches(r,tx))return r;}
  return null;
 }
 
@@ -495,7 +515,7 @@ RENDER.pending=function(){
    <td><select id="pt-${tx.id}">${taxOptions(defTax)}</select></td>
    <td><input id="pp-${tx.id}" placeholder="取引先" value="${esc(sg?sg.partner||"":"")}" style="width:110px"></td>
    <td><input id="pr-${tx.id}" type="number" min="1" max="100" value="100" style="width:58px" title="事業割合%">%</td>
-   <td><select id="pw-${tx.id}">${acctOptions("普通預金","資産")}</select></td>
+   <td><select id="pw-${tx.id}">${acctOptions(String(tx.inst||"").includes("三井住友")&&S.accounts.some(a=>a.name==="三井住友（API）")?"三井住友（API）":"普通預金","資産")}</select></td>
    <td style="white-space:nowrap"><button class="btn sm gold" onclick="registerTx('${tx.id}')">登録</button>
     <button class="btn sm gray" onclick="delTx('${tx.id}')">除外</button></td></tr>`;}).join("");
  return `<div class="card"><h2>取引CSV取り込み（マネーフォワードME）</h2>
@@ -963,28 +983,58 @@ function importFreeeAccounts(input){
 
 /* ============ 自動仕訳ルール ============ */
 RENDER.rules=function(){
- const rows=S.rules.map(r=>`<tr><td>${esc(r.keyword)}</td><td>${esc(r.account)}</td>
+ const cond=r=>[r.keyword?`摘要に「${r.keyword}」`:"",r.inst?`口座に「${r.inst}」`:"",
+  r.amounts&&r.amounts.length?`金額 ${r.amounts.map(a=>yen(a)).join("／")}円`:"",
+  r.incomeOnly?"入金のみ":""].filter(Boolean).join("・")||"（条件なし）";
+ const rows=S.rules.map(r=>`<tr><td>${esc(cond(r))}${r.note?`<div class="mut">${esc(r.note)}</div>`:""}</td><td>${esc(r.account)}</td>
   <td>${esc(r.tax)}</td><td>${esc(r.partner||"")}</td>
-  <td><button class="btn sm danger" onclick="delRule('${r.id}')">削除</button></td></tr>`).join("");
- return `<div class="card"><h2>ルールの追加</h2>
-  <p class="mut">未処理取引の内容にキーワードが含まれると、勘定科目・税区分・取引先を自動提案します。未処理取引を登録すると、その内容でも自動学習します。</p>
+  <td style="white-space:nowrap"><button class="btn sm gray" onclick="editRule('${r.id}')">編集</button>
+  <button class="btn sm danger" onclick="delRule('${r.id}')">削除</button></td></tr>`).join("");
+ return `<div class="card"><h2>ルールの追加・編集</h2>
+  <p class="mut">未処理取引が条件に合うと、勘定科目・税区分・取引先を自動提案します（登録済みの仕訳は書き換えません）。キーワード・金融機関・金額のいずれか1つ以上を入れてください。金額はカンマ区切りで複数指定できます。未処理取引を登録すると、その内容でも自動学習します。初期ルールとして「三井住友銀行への16,500円・17,600円・19,800円の入金＝預り金（駐車場料金の預かり）」が入っています。</p>
   <div class="frow">
    <div><label>キーワード（摘要に含まれる文字）</label><input id="rl-kw" style="width:200px"></div>
+   <div><label>金融機関（口座名に含まれる文字）</label><input id="rl-inst" style="width:160px" placeholder="例：三井住友"></div>
+   <div><label>金額（カンマ区切り・任意）</label><input id="rl-amounts" style="width:180px" placeholder="例：16500,17600,19800"></div>
    <div><label>勘定科目</label><select id="rl-acct">${acctOptions("雑費")}</select></div>
    <div><label>税区分</label><select id="rl-tax">${taxOptions("課税仕入10%")}</select></div>
    <div><label>取引先</label><input id="rl-partner"></div>
-   <button class="btn gold" onclick="addRule()">追加</button></div></div>
+   <div><label>入金のみ</label><input type="checkbox" id="rl-income"></div>
+   <button class="btn gold" id="rl-submit" onclick="addRule()">追加</button>
+   <button class="btn gray" id="rl-cancel" style="display:none" onclick="cancelEditRule()">編集をやめる</button></div></div>
  <div class="card"><h2>ルール一覧（${S.rules.length}件）</h2>
-  ${S.rules.length?`<div class="wrap"><table><tr><th>キーワード</th><th>勘定科目</th><th>税区分</th><th>取引先</th><th></th></tr>${rows}</table></div>`
+  ${S.rules.length?`<div class="wrap"><table><tr><th>条件</th><th>勘定科目</th><th>税区分</th><th>取引先</th><th></th></tr>${rows}</table></div>`
   :'<p class="mut">ルールはまだありません。</p>'}</div>`;
 };
+let editingRuleId=null;
 function addRule(){
- const keyword=document.getElementById("rl-kw").value.trim();if(!keyword)return;
- S.rules.push({id:uid(),keyword,account:document.getElementById("rl-acct").value,
-  tax:document.getElementById("rl-tax").value,partner:document.getElementById("rl-partner").value});
+ const keyword=document.getElementById("rl-kw").value.trim();
+ const inst=document.getElementById("rl-inst").value.trim();
+ const amounts=document.getElementById("rl-amounts").value.split(/[,、\s]+/)
+  .map(v=>parseInt(v.replace(/[^0-9]/g,""),10)).filter(v=>v>0);
+ if(!keyword&&!inst&&!amounts.length){alert("キーワード・金融機関・金額のいずれかを入れてください");return;}
+ const data={keyword,inst,amounts,incomeOnly:document.getElementById("rl-income").checked,
+  account:document.getElementById("rl-acct").value,
+  tax:document.getElementById("rl-tax").value,partner:document.getElementById("rl-partner").value};
+ if(editingRuleId){const r=S.rules.find(x=>x.id===editingRuleId);if(r)Object.assign(r,data);editingRuleId=null;}
+ else S.rules.push(Object.assign({id:uid()},data));
  save();render();
 }
-function delRule(id){S.rules=S.rules.filter(r=>r.id!==id);save();render();}
+function editRule(id){
+ const r=S.rules.find(x=>x.id===id);if(!r)return;editingRuleId=id;
+ document.getElementById("rl-kw").value=r.keyword||"";
+ document.getElementById("rl-inst").value=r.inst||"";
+ document.getElementById("rl-amounts").value=(r.amounts||[]).join(",");
+ document.getElementById("rl-acct").value=r.account;
+ document.getElementById("rl-tax").value=r.tax;
+ document.getElementById("rl-partner").value=r.partner||"";
+ document.getElementById("rl-income").checked=!!r.incomeOnly;
+ document.getElementById("rl-submit").textContent="更新";
+ document.getElementById("rl-cancel").style.display="";
+ window.scrollTo(0,0);
+}
+function cancelEditRule(){editingRuleId=null;render();}
+function delRule(id){S.rules=S.rules.filter(r=>r.id!==id);if(editingRuleId===id)editingRuleId=null;save();render();}
 /* ============ 固定資産 ============ */
 RENDER.assets=function(){
  const rows=S.assets.map(a=>`<tr><td>${esc(a.name)}</td><td>${a.date}</td>
@@ -1283,7 +1333,7 @@ function importJSON(input){
   try{const d=JSON.parse(text);
    if(!d.accounts||!d.journals)throw new Error("形式が違います");
    if(!confirm("現在のデータを上書きして復元しますか？"))return;
-   S=Object.assign(blank(),d);save();render();alert("復元しました");
+   S=Object.assign(blank(),d);ensureInitialRules();save();render();alert("復元しました");
   }catch(e){alert("読み込めませんでした："+e.message);}
  });
 }
@@ -1489,7 +1539,7 @@ async function driveLoad(){
   const msg="ドライブのデータ（更新日時："+fmtDT(remote.modifiedTime)+"／仕訳 "+d.journals.length+"件）で、現在のデータを上書きしますか？";
   if(!confirm(msg)){setSyncStatus("読み込みを中止しました。");return;}
   suppressAutoSync=true;
-  S=Object.assign(blank(),d);save();
+  S=Object.assign(blank(),d);ensureInitialRules();save();
   suppressAutoSync=false;
   syncCfg.fileId=remote.id;
   syncCfg.lastRemoteModified=remote.modifiedTime||"";
