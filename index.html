@@ -776,20 +776,27 @@ RENDER.data=function(){
 /* ============ 帳票アプリのデータ取り込み ============ */
 let chouhyouCandidates=null,chouhyouResult="";
 const CHOUHYOU_BANK="淡路信金（法人） 019 神戸支店 普通預金 ***8605";
+function chouhyouNum(x){const n=parseFloat(String(x==null?"":x).replace(/,/g,""));return isNaN(n)?0:n;}
 function chouhyouCard(){
  let list="";
  if(chouhyouCandidates){
   if(!chouhyouCandidates.length)list=`<p class="mut">取り込み候補はありません（入金日・着手金の入った案件がありません）。</p>`;
-  else list=`<table><tr><th></th><th>日付</th><th>種別</th><th>摘要</th><th>金額</th><th>状態</th></tr>
+  else{
+   const assetNames=[...new Set([CHOUHYOU_BANK,...S.accounts.filter(a=>a.cat==="資産").map(a=>a.name)])];
+   list=`<table><tr><th></th><th>日付</th><th>種別</th><th>摘要</th><th>内訳</th><th>入金額</th><th>入金口座</th><th>状態</th></tr>
    ${chouhyouCandidates.map((c,i)=>`<tr>
-    <td><input type="checkbox" class="chouhyou-check" data-i="${i}" ${c.done?"disabled":"checked"}></td>
+    <td><input type="checkbox" class="chouhyou-check" data-i="${i}" ${c.done?"disabled":(c.maybe?"":"checked")}></td>
     <td>${esc(c.date)}</td><td>${esc(c.kind)}</td><td>${esc(c.desc)}</td>
+    <td>${esc(c.breakdown)}</td>
     <td style="text-align:right">${yen(c.amount)}</td>
-    <td>${c.done?"取込済み":"未取込"}</td></tr>`).join("")}</table>
+    <td><select onchange="chouhyouCandidates[${i}].account=this.value">${assetNames.map(n=>`<option value="${esc(n)}" ${n===c.account?"selected":""}>${esc(n)}</option>`).join("")}</select></td>
+    <td>${c.done?"取込済み":(c.maybe?`計上済みの可能性<br><span class="mut">${esc(c.maybe)}</span>`:"未取込")}</td></tr>`).join("")}</table>
+   <p class="mut">「計上済みの可能性」は、入金額と同額の仕訳が前後21日以内にあるものです（freee取込分など）。二重計上を避けるためチェックを外してあります。内容を確認して、未計上のものだけチェックしてください。</p>
    <div class="frow"><button class="btn" onclick="registerChouhyou()">選択した候補を仕訳に登録</button></div>`;
+  }
  }
  return `<div class="card"><h2>帳票アプリのデータ取り込み</h2>
-  <p class="mut">オフィスプラスワン帳票のデータJSON（office_plus_one_data*.json）を選ぶと、入金済み案件の報酬と着手金を取り込み候補として表示します。キャンセル案件と取込済みのものは除外されます。</p>
+  <p class="mut">オフィスプラスワン帳票のデータJSON（office_plus_one_data*.json）を選ぶと、入金済み案件の報酬と着手金を取り込み候補として表示します。報酬は帳票では税抜のため、消費税10%と実費を加えた入金額で候補を作ります。キャンセル案件と取込済みのものは除外されます。</p>
   <div class="frow"><div><label>帳票データJSON</label>
    <input type="file" accept=".json" onchange="importChouhyou(this)"></div></div>
   ${chouhyouResult?`<p>${esc(chouhyouResult)}</p>`:""}${list}</div>`;
@@ -801,25 +808,51 @@ function importChouhyou(input){
   let d;try{d=JSON.parse(r.result);}catch(e){alert("JSONを読み込めませんでした");return;}
   if(!d||!Array.isArray(d.cases)){alert("帳票データの形式ではありません（casesがありません）");return;}
   const cust={};(d.customers||[]).forEach(c=>{cust[c.custId]=c.name||"";});
-  const doneDesc=new Set(S.journals.map(j=>j.desc||""));
+  const dayMs=86400000;
+  const matchOf=(date,amount,num,kind)=>{
+   const t=Date.parse(date);
+   const prio={"売上高":0,"雑収入":1,"売掛金":2,"前受金":3,"仮受金":4,"預り金":5};
+   const hits=[];
+   for(const j of S.journals){
+    const desc=j.desc||"";
+    if(num&&desc.includes(num)&&desc.includes(kind))return{done:true,info:""};
+    const diff=Math.abs(Date.parse(j.date)-t)/dayMs;
+    if(diff>21)continue;
+    for(const l of (j.lines||[])){
+     if(l.side==="貸"&&l.amount===amount&&l.account in prio)
+      hits.push({p:prio[l.account],diff,info:`${j.date} ${desc}`.trim()});
+    }
+   }
+   hits.sort((a,b)=>a.p-b.p||a.diff-b.diff);
+   return{done:false,info:hits.length?hits[0].info:""};
+  };
   const cands=[];
   d.cases.forEach(c=>{
    if(c.status==="キャンセル")return;
    const num=String(c.caseNumber||""),name=cust[c.custId]||"",subj=c.subject||"";
-   const reward=(c.rewards||[]).reduce((s,x)=>s+(+x.amount||0),0);
+   const reward=(c.rewards||[]).reduce((s,x)=>s+chouhyouNum(x.amount),0);
+   const expenses=(c.expenses||[]).reduce((s,x)=>s+chouhyouNum(x.amount),0);
    if(c.receiptDate&&reward>0){
+    const rewardIncl=Math.round(reward*1.1);
+    const amount=rewardIncl+expenses;
     const desc=`${num} ${name} ${subj} 報酬入金`.replace(/\s+/g," ").trim();
-    cands.push({date:String(c.receiptDate).slice(0,10),kind:"報酬入金",amount:reward,desc,
-     done:[...doneDesc].some(x=>x.includes(num)&&x.includes("報酬入金"))});
+    const m=matchOf(String(c.receiptDate).slice(0,10),amount,num,"報酬入金");
+    cands.push({date:String(c.receiptDate).slice(0,10),kind:"報酬入金",amount,desc,
+     breakdown:`報酬${yen(reward)}円（税込${yen(rewardIncl)}円）＋実費${yen(expenses)}円`,
+     account:CHOUHYOU_BANK,done:m.done,maybe:m.done?"":m.info});
    }
-   if(c.depositDate&&(+c.depositAmount||0)>0){
+   if(c.depositDate&&chouhyouNum(c.depositAmount)>0){
+    const amount=chouhyouNum(c.depositAmount);
     const desc=`${num} ${name} ${subj} 着手金`.replace(/\s+/g," ").trim();
-    cands.push({date:String(c.depositDate).slice(0,10),kind:"着手金",amount:+c.depositAmount,desc,
-     done:[...doneDesc].some(x=>x.includes(num)&&x.includes("着手金"))});
+    const m=matchOf(String(c.depositDate).slice(0,10),amount,num,"着手金");
+    cands.push({date:String(c.depositDate).slice(0,10),kind:"着手金",amount,desc,
+     breakdown:"着手金（入金額）",account:CHOUHYOU_BANK,done:m.done,maybe:m.done?"":m.info});
    }
   });
   cands.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
-  chouhyouCandidates=cands;chouhyouResult="";
+  chouhyouCandidates=cands;
+  const maybeN=cands.filter(c=>c.maybe).length;
+  chouhyouResult=`候補${cands.length}件を表示しました。うち${maybeN}件は計上済みの可能性があるため、チェックを外してあります。`;
   render();
  };
  r.readAsText(f);
@@ -829,16 +862,17 @@ function registerChouhyou(){
  const checks=[...document.querySelectorAll(".chouhyou-check")].filter(x=>x.checked);
  if(!checks.length){alert("登録する候補が選択されていません");return;}
  const ensure=(name,cat)=>{if(!S.accounts.some(a=>a.name===name))S.accounts.push({name,cat});};
- ensure(CHOUHYOU_BANK,"資産");ensure("売上高","収益");ensure("前受金","負債");
+ ensure("売上高","収益");ensure("前受金","負債");
  let n=0;
  checks.forEach(x=>{
   const c=chouhyouCandidates[+x.dataset.i];if(!c||c.done)return;
+  ensure(c.account||CHOUHYOU_BANK,"資産");
   const credit=c.kind==="着手金"?"前受金":"売上高";
   const tax=c.kind==="着手金"?"対象外":"課税売上10%";
   S.journals.push({id:uid(),date:c.date,desc:c.desc,lines:[
-   {side:"借",account:CHOUHYOU_BANK,amount:c.amount,tax:"対象外"},
+   {side:"借",account:c.account||CHOUHYOU_BANK,amount:c.amount,tax:"対象外"},
    {side:"貸",account:credit,amount:c.amount,tax}]});
-  c.done=true;n++;
+  c.done=true;c.maybe="";n++;
  });
  save();
  chouhyouResult=`${n}件を仕訳に登録しました。`;
