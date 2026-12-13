@@ -34,6 +34,8 @@ label{font-size:12px;color:var(--mut);display:block;margin-bottom:3px}
 .frow>div{display:flex;flex-direction:column}
 .badge{display:inline-block;background:#fff3cd;color:#7a5c00;border-radius:10px;padding:1px 8px;font-size:11px}
 .badge.ok{background:#e0f2e7;color:var(--grn)}
+.badge.warn{background:#fde2e2;color:#8a1f1f}
+.dupnote{color:#8a1f1f;font-size:12px;margin-top:2px}
 .mut{color:var(--mut);font-size:12px}.pos{color:var(--grn)}.neg{color:var(--red)}
 .bar-row{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:12px}
 .bar-row .m{width:34px;text-align:right;color:var(--mut)}
@@ -305,10 +307,26 @@ function pick(row,head,names){for(const n of names){const i=head.findIndex(h=>h.
 function normDate(s){s=String(s).trim().replace(/\//g,"-");
  const m=s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
  return m?`${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`:"";}
+/* 重複候補チェック: 金額が同じで日付が前後3日以内の既存仕訳・未処理取引を探す
+   （カード明細とレシート撮影分の二重計上防止。完全一致は従来どおりhashで除外） */
+function dayDiff(a,b){return Math.abs((new Date(a)-new Date(b))/86400000);}
+function findDupSuspect(tx){
+ const amt=Math.abs(tx.amount);
+ for(const j of S.journals){
+  if(dayDiff(j.date,tx.date)>3)continue;
+  const total=j.lines.filter(l=>l.side==="借").reduce((s,l)=>s+l.amount,0);
+  if(total===amt)return{kind:"仕訳",date:j.date,desc:j.desc,amount:total,
+   detail:j.lines.map(l=>l.side+" "+l.account).join(" / ")};}
+ for(const p of S.pending){
+  if(p.id===tx.id)continue;
+  if(Math.abs(p.amount)===amt&&dayDiff(p.date,tx.date)<=3)
+   return{kind:"未処理取引",date:p.date,desc:p.desc,amount:Math.abs(p.amount),detail:p.inst||""};}
+ return null;
+}
 function importMFCSV(input){
  readFile(input,text=>{
   const rows=parseCSV(text);if(rows.length<2){alert("CSVにデータがありません");return;}
-  const head=rows[0];let added=0,dup=0,skip=0;
+  const head=rows[0];let added=0,dup=0,skip=0,suspect=0;
   rows.slice(1).forEach(r=>{
    const date=normDate(pick(r,head,["日付","取引日","年月日"]));
    const desc=pick(r,head,["内容","摘要","取引内容","詳細"]);
@@ -324,11 +342,16 @@ function importMFCSV(input){
    const hash=id?("id:"+id):[date,amount,desc,inst].join("|");
    if(S.seen[hash]){dup++;return;}
    S.seen[hash]=1;
-   S.pending.push({id:uid(),hash,date,desc:desc||cat,amount,inst,cat,memo});
+   const tx={id:uid(),hash,date,desc:desc||cat,amount,inst,cat,memo};
+   // 既存仕訳・既存未処理・同一CSV内の先行取引と照合（push前に判定）
+   const ds=findDupSuspect(tx);
+   if(ds){tx.dupSuspect=ds;suspect++;}
+   S.pending.push(tx);
    added++;});
   S.pending.sort((a,b)=>a.date<b.date?-1:1);
   save();render();
-  alert(`取り込み完了：${added}件追加 / 重複${dup}件 / 対象外${skip}件（振替・形式不一致）`);
+  alert(`取り込み完了：${added}件追加 / 重複${dup}件 / 対象外${skip}件（振替・形式不一致）`+
+   (suspect?`\n※重複の可能性がある取引が${suspect}件あります。未処理一覧の「重複の可能性」表示を確認してください。`:""));
  });
 }
 function suggest(tx){
@@ -343,8 +366,9 @@ RENDER.pending=function(){
   const defAcct=sg?sg.account:(income?"売上高":"雑費");
   const defTax=sg?sg.tax:(income?"課税売上10%":"課税仕入10%");
   return `<tr><td style="white-space:nowrap">${tx.date}</td>
-   <td>${esc(tx.desc)}${sg?' <span class="badge">ルール提案</span>':""}
-    <div class="mut">${esc(tx.inst)} ${esc(tx.cat)} ${esc(tx.memo)}</div></td>
+   <td>${esc(tx.desc)}${sg?' <span class="badge">ルール提案</span>':""}${tx.dupSuspect?' <span class="badge warn">重複の可能性</span>':""}
+    <div class="mut">${esc(tx.inst)} ${esc(tx.cat)} ${esc(tx.memo)}</div>
+    ${tx.dupSuspect?`<div class="dupnote">同額・近日の${esc(tx.dupSuspect.kind)}あり：${esc(tx.dupSuspect.date)} ${esc(tx.dupSuspect.desc)} ${yen(tx.dupSuspect.amount)}円 ${esc(tx.dupSuspect.detail||"")}（カード明細とレシート撮影分の二重計上に注意。問題なければそのまま登録できます）</div>`:""}</td>
    <td class="n ${income?"pos":"neg"}">${yen(tx.amount)}</td>
    <td><select id="pa-${tx.id}">${acctOptions(defAcct)}</select></td>
    <td><select id="pt-${tx.id}">${taxOptions(defTax)}</select></td>
@@ -354,7 +378,7 @@ RENDER.pending=function(){
    <td style="white-space:nowrap"><button class="btn sm gold" onclick="registerTx('${tx.id}')">登録</button>
     <button class="btn sm gray" onclick="delTx('${tx.id}')">除外</button></td></tr>`;}).join("");
  return `<div class="card"><h2>取引CSV取り込み（マネーフォワードME）</h2>
-  <p class="mut">マネーフォワードMEの家計簿CSV（日付・内容・金額・保有金融機関・大項目・中項目・メモ・振替・ID等）を取り込みます。振替は除外、IDまたは日付＋金額＋内容＋口座で重複防止します。</p>
+  <p class="mut">マネーフォワードMEの家計簿CSV（日付・内容・金額・保有金融機関・大項目・中項目・メモ・振替・ID等）を取り込みます。振替は除外、IDまたは日付＋金額＋内容＋口座で重複防止します。金額が同じで日付が前後3日以内の既存仕訳・未処理取引がある場合は「重複の可能性」として警告します（カード明細とレシート撮影分の二重計上防止）。</p>
   <input type="file" accept=".csv" onchange="importMFCSV(this)"></div>
  <div class="card"><h2>未処理取引（${S.pending.length}件）</h2>
   ${S.pending.length?`<div class="wrap"><table><tr><th>日付</th><th>内容</th><th class="n">金額</th><th>勘定科目</th><th>税区分</th><th>取引先</th><th>事業割合</th><th>相手科目</th><th></th></tr>${rows}</table></div>`
@@ -362,6 +386,7 @@ RENDER.pending=function(){
 };
 function registerTx(id){
  const tx=S.pending.find(t=>t.id===id);if(!tx)return;
+ if(tx.dupSuspect&&!confirm(`重複の可能性があります。\n同額・近日の${tx.dupSuspect.kind}：${tx.dupSuspect.date} ${tx.dupSuspect.desc} ${yen(tx.dupSuspect.amount)}円\nこのまま仕訳に登録しますか？`))return;
  const acct=document.getElementById("pa-"+id).value;
  const tax=document.getElementById("pt-"+id).value;
  const partner=document.getElementById("pp-"+id).value;
