@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>青色申告 経理アプリ（試作）</title>
+<style>
+:root{--navy:#1b2a4a;--navy2:#24365e;--gold:#c9a227;--bg:#f2f4f8;--card:#fff;--line:#d9dee8;--txt:#222;--mut:#667;--red:#c0392b;--grn:#1e7d4f}
+*{box-sizing:border-box}body{margin:0;font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;background:var(--bg);color:var(--txt);font-size:14px}
+header{background:var(--navy);color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+header h1{font-size:17px;margin:0}header .sub{font-size:12px;color:#c8d2e8}
+header select{margin-left:auto;padding:5px;border-radius:6px;border:none}
+nav{background:var(--navy2);display:flex;flex-wrap:wrap;padding:0 8px}
+nav button{background:none;border:none;color:#c8d2e8;padding:10px 12px;cursor:pointer;font-size:13px;border-bottom:3px solid transparent}
+nav button.on{color:#fff;border-bottom-color:var(--gold);font-weight:bold}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+.card h2{font-size:15px;margin:0 0 12px;color:var(--navy);border-left:4px solid var(--gold);padding-left:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.kpi .l{font-size:12px;color:var(--mut)}.kpi .v{font-size:22px;font-weight:bold;color:var(--navy);margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:middle}
+th{background:#eef1f7;color:var(--navy);white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.tot td{font-weight:bold;background:#f7f9fc}
+.wrap{overflow-x:auto}
+.btn{background:var(--navy);color:#fff;border:none;border-radius:7px;padding:8px 14px;cursor:pointer;font-size:13px}
+.btn:hover{background:var(--navy2)}.btn.gold{background:var(--gold);color:#1b2a4a;font-weight:bold}
+.btn.sm{padding:4px 10px;font-size:12px}.btn.danger{background:var(--red)}.btn.gray{background:#e6eaf2;color:var(--navy)}
+input,select,textarea{padding:7px 8px;border:1px solid var(--line);border-radius:6px;font-size:13px;background:#fff;max-width:100%}
+label{font-size:12px;color:var(--mut);display:block;margin-bottom:3px}
+.frow{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:10px}
+.frow>div{display:flex;flex-direction:column}
+.badge{display:inline-block;background:#fff3cd;color:#7a5c00;border-radius:10px;padding:1px 8px;font-size:11px}
+.badge.ok{background:#e0f2e7;color:var(--grn)}
+.mut{color:var(--mut);font-size:12px}.pos{color:var(--grn)}.neg{color:var(--red)}
+.bar-row{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:12px}
+.bar-row .m{width:34px;text-align:right;color:var(--mut)}
+.bar{height:14px;border-radius:3px;min-width:0}
+.bar.s{background:var(--navy)}.bar.e{background:#b9c4da}
+.legend{font-size:12px;color:var(--mut);margin-top:6px}
+.kpi.big .v{font-size:30px}.kpi .d{font-size:12px;margin-top:4px}
+.chart{width:100%;height:auto;display:block}
+.matrix th:first-child,.matrix td:first-child{position:sticky;left:0;background:#fff;z-index:1}
+.matrix th:first-child{background:#eef1f7}
+.matrix td,.matrix th{font-size:12px;padding:5px 6px}
+tr.sec td{background:#eef1f7;font-weight:bold;color:var(--navy)}
+.modal-bg{position:fixed;inset:0;background:rgba(20,28,48,.55);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px}
+.modal{background:#fff;border-radius:12px;max-width:760px;width:100%;max-height:90vh;overflow:auto;padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.3)}
+.modal h2{font-size:15px;margin:0 0 10px;color:var(--navy);border-left:4px solid var(--gold);padding-left:8px}
+.modal textarea{width:100%;height:280px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:pre}
+@media(max-width:640px){main{padding:10px}.kpi .v{font-size:18px}nav button{padding:9px 8px;font-size:12px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>青色申告 経理アプリ</h1>
+  <span class="sub">試作版 ／ インボイス登録番号 T9810644151067</span>
+  <select id="yearSel" onchange="setYear(this.value)"></select>
+</header>
+<nav id="nav"></nav>
+<main id="main"></main>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+
+<script>
+"use strict";
+/* ============ 定数 ============ */
+const LS_KEY="keiri-app-v1";
+const TAXES=["課税売上10%","課税売上8%（軽減）","課税仕入10%","課税仕入8%（軽減）","非課税","不課税","対象外"];
+const CATS=["資産","負債","純資産","収益","費用"];
+const STD_ACCOUNTS=[
+ ["現金","資産"],["普通預金","資産"],["売掛金","資産"],["未収入金","資産"],["前払費用","資産"],["仮払金","資産"],["事業主貸","資産"],["建物","資産"],["車両運搬具","資産"],["工具器具備品","資産"],["土地","資産"],
+ ["買掛金","負債"],["未払金","負債"],["預り金","負債"],["借入金","負債"],["仮受金","負債"],["事業主借","負債"],
+ ["元入金","純資産"],
+ ["売上高","収益"],["雑収入","収益"],["受取利息","収益"],
+ ["仕入高","費用"],["給料賃金","費用"],["外注工賃","費用"],["地代家賃","費用"],["水道光熱費","費用"],["通信費","費用"],["旅費交通費","費用"],["消耗品費","費用"],["事務用品費","費用"],["広告宣伝費","費用"],["接待交際費","費用"],["会議費","費用"],["新聞図書費","費用"],["研修費","費用"],["支払手数料","費用"],["損害保険料","費用"],["租税公課","費用"],["修繕費","費用"],["減価償却費","費用"],["車両費","費用"],["福利厚生費","費用"],["支払利息","費用"],["雑費","費用"]
+];
+const VIEWS=[["dash","ダッシュボード"],["pending","未処理取引"],["journal","仕訳帳"],["ledger","総勘定元帳"],["pl","損益計算書"],["report","損益レポート"],["bs","貸借対照表"],["aoiro","青色申告決算書"],["accounts","勘定科目"],["rules","自動仕訳ルール"],["assets","固定資産"],["data","データ管理"]];
+let view="dash";
+
+/* ============ 状態 ============ */
+function blank(){return{year:new Date().getFullYear(),accounts:STD_ACCOUNTS.map(a=>({name:a[0],cat:a[1]})),
+ pending:[],journals:[],rules:[],assets:[],seen:{},opening:{}};}
+let S=load();
+function load(){try{const r=localStorage.getItem(LS_KEY);if(r)return Object.assign(blank(),JSON.parse(r));}catch(e){}return blank();}
+function save(){localStorage.setItem(LS_KEY,JSON.stringify(S));if(typeof onLocalDataChanged==="function")onLocalDataChanged();}
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7);}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function yen(n){return (n<0?"△":"")+Math.abs(Math.round(n)).toLocaleString("ja-JP");}
+function inYear(d){return d&&d.slice(0,4)==String(S.year);}
+function catOf(name){const a=S.accounts.find(x=>x.name===name);return a?a.cat:"費用";}
+function acctOptions(sel,cat){return S.accounts.filter(a=>!cat||a.cat===cat).map(a=>
+ `<option value="${esc(a.name)}"${a.name===sel?" selected":""}>${esc(a.name)}</option>`).join("");}
+function taxOptions(sel){return TAXES.map(t=>`<option${t===sel?" selected":""}>${t}</option>`).join("");}
+
+/* ============ 集計 ============ */
+// 科目別残高（借方-貸方）。収益・負債・純資産は符号反転して表示側で使う
+function balances(year){
+ year=year||S.year;const m={};
+ const opening=(S.opening&&S.opening[year])||{};
+ Object.entries(opening).forEach(([name,amt])=>{m[name]=(m[name]||0)+(+amt||0);});
+ S.journals.filter(j=>j.date&&j.date.slice(0,4)==String(year)).forEach(j=>j.lines.forEach(l=>{
+   m[l.account]=(m[l.account]||0)+(l.side==="借"?l.amount:-l.amount);}));
+ return m;
+}
+function plData(year){
+ const b=balances(year);let rev=[],exp=[],tr=0,te=0;
+ S.accounts.forEach(a=>{const v=b[a.name]||0;if(!v)return;
+  if(a.cat==="収益"){rev.push([a.name,-v]);tr+=-v;}
+  if(a.cat==="費用"){exp.push([a.name,v]);te+=v;}});
+ return{rev,exp,tr,te,profit:tr-te};
+}
+function monthly(year){
+ year=year||S.year;
+ const ms=Array.from({length:12},()=>({rev:0,sales:0,exp:0,purchase:0}));
+ S.journals.filter(j=>j.date&&j.date.slice(0,4)==String(year)).forEach(j=>{
+  const mi=+j.date.slice(5,7)-1;if(mi<0||mi>11)return;
+  j.lines.forEach(l=>{const c=catOf(l.account);
+   if(c==="収益")ms[mi].rev+=(l.side==="貸"?l.amount:-l.amount);
+   if(c==="費用")ms[mi].exp+=(l.side==="借"?l.amount:-l.amount);
+   if(l.account==="仕入高")ms[mi].purchase+=(l.side==="借"?l.amount:-l.amount);
+   if(l.account==="売上高")ms[mi].sales+=(l.side==="貸"?l.amount:-l.amount);});});
+ return ms;
+}
+function taxSummary(){
+ let s10=0,s8=0,p10=0,p8=0;
+ S.journals.filter(j=>inYear(j.date)).forEach(j=>j.lines.forEach(l=>{
+  const amt=l.amount;
+  if(l.tax==="課税売上10%")s10+=amt; else if(l.tax==="課税売上8%（軽減）")s8+=amt;
+  else if(l.tax==="課税仕入10%")p10+=amt; else if(l.tax==="課税仕入8%（軽減）")p8+=amt;}));
+ const out=s10*10/110+s8*8/108, inn=p10*10/110+p8*8/108;
+ return{s10,s8,p10,p8,out,inn,pay:out-inn};
+}
+// 定額法・月割（取得月から使用開始として計算）
+function depreciation(a,year){
+ const cost=+a.cost,life=+a.life;if(!cost||!life)return 0;
+ const annual=cost/life, y0=+a.date.slice(0,4), m0=+a.date.slice(5,7);
+ if(year<y0)return 0;
+ if(year===y0)return Math.floor(annual*(13-m0)/12);
+ const elapsed=(year-y0-1)+(13-m0)/12; // 前年末までの償却年数
+ if(elapsed>=life)return 0;
+ return Math.min(Math.floor(annual),Math.max(0,cost-1-Math.floor(annual*elapsed)));
+}
+function bookValue(a,year){
+ let acc=0;const y0=+a.date.slice(0,4);
+ for(let y=y0;y<=year;y++)acc+=depreciation(a,y);
+ return Math.max(1,(+a.cost)-acc);
+}
+
+/* ============ ナビ・描画 ============ */
+function renderNav(){
+ document.getElementById("nav").innerHTML=VIEWS.map(v=>
+  `<button class="${view===v[0]?"on":""}" onclick="go('${v[0]}')">${v[1]}${v[0]==="pending"&&S.pending.length?`（${S.pending.length}）`:""}</button>`).join("");
+ const ys=document.getElementById("yearSel");const cy=new Date().getFullYear();
+ ys.innerHTML=[cy-1,cy,cy+1].map(y=>`<option value="${y}"${y===S.year?" selected":""}>${y}年分</option>`).join("");
+}
+function go(v){view=v;render();}
+function setYear(y){S.year=+y;save();render();}
+function render(){renderNav();document.getElementById("main").innerHTML=RENDER[view]();}
+const RENDER={};
+
+
+function pct(cur,prev){if(!prev)return null;return (cur-prev)/Math.abs(prev)*100;}
+function deltaHtml(cur,prev,label){
+ const v=pct(cur,prev);
+ if(v===null)return `<div class="d mut">${label}：データなし</div>`;
+ return `<div class="d ${v>=0?"pos":"neg"}">${label}：${v>=0?"▲":"▼"} ${Math.abs(v).toFixed(1)}%（前年 ${yen(prev)}円）</div>`;
+}
+// 売上・経費の棒＋利益の折れ線（SVG自前描画、外部ライブラリ不使用）
+function chartSVG(ms,h){
+ h=h||300;const W=960,H=h,padL=64,padR=16,padT=18,padB=34;
+ const iw=W-padL-padR,ih=H-padT-padB;
+ const profits=ms.map(m=>m.rev-m.exp);
+ let max=Math.max(0,...ms.map(m=>Math.max(m.sales,m.exp)),...profits);
+ let min=Math.min(0,...profits);
+ if(max===min)max=min+1;
+ const y=v=>padT+ih*(max-v)/(max-min);
+ const slot=iw/12,bw=Math.min(26,slot*0.32);
+ const cx=i=>padL+slot*i+slot/2;
+ let g="";
+ for(let i=0;i<=4;i++){const v=min+(max-min)*i/4,yy=y(v);
+  g+=`<line x1="${padL}" y1="${yy}" x2="${W-padR}" y2="${yy}" stroke="#d9dee8" stroke-width="1"/>`
+   +`<text x="${padL-6}" y="${yy+4}" text-anchor="end" font-size="11" fill="#667">${yen(v)}</text>`;}
+ const y0=y(0);
+ g+=`<line x1="${padL}" y1="${y0}" x2="${W-padR}" y2="${y0}" stroke="#98a4bd" stroke-width="1.5"/>`;
+ ms.forEach((m,i)=>{
+  const tip=`${i+1}月 売上 ${yen(m.sales)}円 / 経費 ${yen(m.exp)}円 / 利益 ${yen(profits[i])}円`;
+  g+=`<rect x="${cx(i)-bw-1}" y="${y(Math.max(0,m.sales))}" width="${bw}" height="${Math.abs(y0-y(m.sales))}" fill="#1b2a4a" rx="2"><title>${tip}</title></rect>`;
+  g+=`<rect x="${cx(i)+1}" y="${y(Math.max(0,m.exp))}" width="${bw}" height="${Math.abs(y0-y(m.exp))}" fill="#b9c4da" rx="2"><title>${tip}</title></rect>`;
+  g+=`<text x="${cx(i)}" y="${H-12}" text-anchor="middle" font-size="12" fill="#667">${i+1}月</text>`;});
+ const pts=profits.map((v,i)=>`${cx(i)},${y(v)}`).join(" ");
+ g+=`<polyline points="${pts}" fill="none" stroke="#c9a227" stroke-width="2.5"/>`;
+ profits.forEach((v,i)=>{
+  g+=`<circle cx="${cx(i)}" cy="${y(v)}" r="4" fill="#c9a227" stroke="#fff" stroke-width="1.5"><title>${i+1}月 利益 ${yen(v)}円</title></circle>`;});
+ return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="月次推移グラフ">${g}</svg>
+ <div class="legend">■ 売上（紺）　■ 経費（薄青）　<span style="color:#c9a227">●―</span> 利益（金・折れ線）　※棒や点にカーソルを合わせると数値が出ます</div>`;
+}
+function monthlyTable(ms){
+ let cumS=0,cumP=0;
+ const rows=ms.map((m,i)=>{const pr=m.rev-m.exp;cumS+=m.sales;cumP+=pr;
+  return `<tr><td>${i+1}月</td><td class="n">${yen(m.sales)}</td><td class="n">${yen(m.exp)}</td>
+   <td class="n ${pr<0?"neg":""}">${yen(pr)}</td><td class="n">${yen(cumS)}</td><td class="n">${yen(cumP)}</td></tr>`;}).join("");
+ const tS=ms.reduce((s,m)=>s+m.sales,0),tE=ms.reduce((s,m)=>s+m.exp,0),tR=ms.reduce((s,m)=>s+m.rev,0);
+ return `<div class="wrap"><table><tr><th>月</th><th class="n">売上</th><th class="n">経費</th><th class="n">利益</th><th class="n">売上累計</th><th class="n">利益累計</th></tr>
+ ${rows}<tr class="tot"><td>年間合計</td><td class="n">${yen(tS)}</td><td class="n">${yen(tE)}</td><td class="n">${yen(tR-tE)}</td><td></td><td></td></tr></table></div>`;
+}
+
+/* ============ ダッシュボード ============ */
+RENDER.dash=function(){
+ const p=plData(),ms=monthly(),t=taxSummary();
+ const prevMs=monthly(S.year-1),prevP=plData(S.year-1);
+ const now=new Date();
+ const curMi=(S.year===now.getFullYear())?now.getMonth():11;
+ const monthSales=ms[curMi].sales,prevMonthSales=prevMs[curMi].sales;
+ const yearSales=ms.reduce((s2,m)=>s2+m.sales,0);
+ const prevYearSales=prevMs.reduce((s2,m)=>s2+m.sales,0);
+ return `<div class="grid">
+  <div class="kpi big"><div class="l">${S.year}年${curMi+1}月の売上</div><div class="v">${yen(monthSales)}円</div>
+   ${deltaHtml(monthSales,prevMonthSales,"前年同月比")}</div>
+  <div class="kpi big"><div class="l">${S.year}年 年間売上累計</div><div class="v">${yen(yearSales)}円</div>
+   ${deltaHtml(yearSales,prevYearSales,"前年比")}</div>
+  <div class="kpi"><div class="l">経費合計（年間）</div><div class="v">${yen(p.te)}円</div>
+   <div class="d mut">経費率 ${yearSales? (p.te/yearSales*100).toFixed(1):"－"}%</div></div>
+  <div class="kpi"><div class="l">利益（青色申告特別控除前）</div><div class="v">${yen(p.profit)}円</div>
+   ${deltaHtml(p.profit,prevP.profit,"前年比")}</div>
+  <div class="kpi"><div class="l">未処理取引</div><div class="v">${S.pending.length}件</div>
+   <button class="btn sm" onclick="go('pending')">処理する</button></div></div>
+ <div class="card" style="margin-top:16px"><h2>月次推移グラフ（${S.year}年）</h2>${chartSVG(ms,260)}</div>
+ <div class="card"><h2>月別売上・経費・利益（${S.year}年）</h2>${monthlyTable(ms)}
+  <p class="mut">売上は勘定科目「売上高」の合計、利益は収入合計−経費合計です。詳しくは「損益レポート」画面をご覧ください。</p></div>
+ <div class="card"><h2>消費税 集計（概算・税込経理）</h2><div class="wrap"><table>
+  <tr><th>区分</th><th class="n">課税標準（税込）</th><th class="n">消費税額</th></tr>
+  <tr><td>課税売上 10%</td><td class="n">${yen(t.s10)}</td><td class="n" rowspan="2">${yen(t.out)}</td></tr>
+  <tr><td>課税売上 8%（軽減）</td><td class="n">${yen(t.s8)}</td></tr>
+  <tr><td>課税仕入 10%</td><td class="n">${yen(t.p10)}</td><td class="n" rowspan="2">${yen(t.inn)}</td></tr>
+  <tr><td>課税仕入 8%（軽減）</td><td class="n">${yen(t.p8)}</td></tr>
+  <tr class="tot"><td>納付税額（概算）</td><td></td><td class="n">${yen(t.pay)}</td></tr>
+ </table></div><p class="mut">※税区分を付けた仕訳のみ集計。簡易課税・経過措置等は未対応の概算です。</p></div>`;
+};
+/* ============ 損益レポート ============ */
+RENDER.report=function(){
+ const ms=monthly(),p=plData();
+ // 科目×月マトリクス
+ const byAcct={};
+ S.journals.filter(j=>inYear(j.date)).forEach(j=>{
+  const mi=+j.date.slice(5,7)-1;if(mi<0||mi>11)return;
+  j.lines.forEach(l=>{const c=catOf(l.account);if(c!=="収益"&&c!=="費用")return;
+   if(!byAcct[l.account])byAcct[l.account]=Array(12).fill(0);
+   byAcct[l.account][mi]+=(c==="収益"?(l.side==="貸"?l.amount:-l.amount):(l.side==="借"?l.amount:-l.amount));});});
+ const secRows=(cat)=>{
+  const names=S.accounts.filter(a=>a.cat===cat&&byAcct[a.name]).map(a=>a.name);
+  if(!names.length)return `<tr><td colspan="14" class="mut">なし</td></tr>`;
+  return names.map(n=>{const arr=byAcct[n],tot=arr.reduce((a,b)=>a+b,0);
+   return `<tr><td>${esc(n)}</td>${arr.map(v=>`<td class="n">${v?yen(v):""}</td>`).join("")}<td class="n"><b>${yen(tot)}</b></td></tr>`;}).join("");};
+ const totRow=(label,arr)=>`<tr class="tot"><td>${label}</td>${arr.map(v=>`<td class="n">${yen(v)}</td>`).join("")}<td class="n">${yen(arr.reduce((a,b)=>a+b,0))}</td></tr>`;
+ const head=`<tr><th>勘定科目</th>${Array.from({length:12},(_,i)=>`<th class="n">${i+1}月</th>`).join("")}<th class="n">年間合計</th></tr>`;
+ const sales=ms.reduce((s2,m)=>s2+m.sales,0),purchase=ms.reduce((s2,m)=>s2+m.purchase,0);
+ const gross=sales-purchase;
+ const monthsWithSales=ms.filter(m=>m.sales>0).length||1;
+ return `<div class="card"><h2>損益レポート（${S.year}年分）</h2>
+  <p class="mut">対象年は画面右上の年選択で切り替えられます。</p>
+  <div class="grid">
+   <div class="kpi"><div class="l">年間売上</div><div class="v">${yen(sales)}円</div></div>
+   <div class="kpi"><div class="l">売上総利益（売上−仕入）</div><div class="v">${yen(gross)}円</div>
+    <div class="d mut">粗利率 ${sales?(gross/sales*100).toFixed(1):"－"}%</div></div>
+   <div class="kpi"><div class="l">事業所得（控除前）</div><div class="v">${yen(p.profit)}円</div>
+    <div class="d mut">利益率 ${sales?(p.profit/sales*100).toFixed(1):"－"}%</div></div>
+   <div class="kpi"><div class="l">経費率（経費÷売上）</div><div class="v">${sales?(p.te/sales*100).toFixed(1):"－"}%</div>
+    <div class="d mut">経費合計 ${yen(p.te)}円</div></div>
+   <div class="kpi"><div class="l">月平均売上</div><div class="v">${yen(sales/monthsWithSales)}円</div>
+    <div class="d mut">売上のある月 ${monthsWithSales}か月で平均</div></div>
+  </div></div>
+ <div class="card"><h2>月次推移グラフ</h2>${chartSVG(ms,340)}</div>
+ <div class="card"><h2>月別売上・経費・利益</h2>${monthlyTable(ms)}</div>
+ <div class="card"><h2>勘定科目別 月次推移表（${S.year}年）</h2><div class="wrap">
+  <table class="matrix">${head}
+  <tr class="sec"><td colspan="14">収益</td></tr>${secRows("収益")}
+  ${totRow("収入合計",ms.map(m=>m.rev))}
+  <tr class="sec"><td colspan="14">費用</td></tr>${secRows("費用")}
+  ${totRow("経費合計",ms.map(m=>m.exp))}
+  ${totRow("利益（収入−経費）",ms.map(m=>m.rev-m.exp))}
+  </table></div></div>`;
+};
+/* ============ CSV ============ */
+function parseCSV(text){
+ text=text.replace(/^\uFEFF/,"");
+ const rows=[];let row=[],cur="",q=false;
+ for(let i=0;i<text.length;i++){const c=text[i];
+  if(q){if(c==='"'){if(text[i+1]==='"'){cur+='"';i++;}else q=false;}else cur+=c;}
+  else if(c==='"')q=true;
+  else if(c===","){row.push(cur);cur="";}
+  else if(c==="\n"||c==="\r"){if(c==="\r"&&text[i+1]==="\n")i++;row.push(cur);cur="";if(row.some(x=>x.trim()!==""))rows.push(row);row=[];}
+  else cur+=c;}
+ row.push(cur);if(row.some(x=>x.trim()!==""))rows.push(row);
+ return rows;
+}
+function readFile(input,cb){const f=input.files[0];if(!f)return;
+ const r=new FileReader();r.onload=()=>cb(r.result);r.readAsText(f,"UTF-8");}
+// UTF-8／Shift_JISを自動判定して読む（freee CSV用。decodeCSVBytesは後方で定義・巻き上げ）
+function readFileAuto(input,cb){const f=input.files[0];if(!f)return;
+ const r=new FileReader();r.onload=()=>cb(decodeCSVBytes(r.result));r.readAsArrayBuffer(f);}
+function pick(row,head,names){for(const n of names){const i=head.findIndex(h=>h.trim()===n);if(i>=0&&row[i]!=null&&row[i]!=="")return row[i].trim();}
+ for(const n of names){const i=head.findIndex(h=>h.includes(n));if(i>=0&&row[i])return row[i].trim();}return "";}
+function normDate(s){s=String(s).trim().replace(/\//g,"-");
+ const m=s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+ return m?`${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`:"";}
+function importMFCSV(input){
+ readFile(input,text=>{
+  const rows=parseCSV(text);if(rows.length<2){alert("CSVにデータがありません");return;}
+  const head=rows[0];let added=0,dup=0,skip=0;
+  rows.slice(1).forEach(r=>{
+   const date=normDate(pick(r,head,["日付","取引日","年月日"]));
+   const desc=pick(r,head,["内容","摘要","取引内容","詳細"]);
+   const amtRaw=pick(r,head,["金額","金額（円）","取引金額"]).replace(/[,\s円]/g,"");
+   const amount=parseInt(amtRaw,10);
+   const inst=pick(r,head,["保有金融機関","金融機関","口座"]);
+   const cat=[pick(r,head,["大項目"]),pick(r,head,["中項目"])].filter(Boolean).join(" / ");
+   const memo=pick(r,head,["メモ","備考"]);
+   const transfer=pick(r,head,["振替"]);
+   const id=pick(r,head,["ID","取引ID"]);
+   if(!date||isNaN(amount)){skip++;return;}
+   if(transfer==="1"||transfer==="振替"){skip++;return;}
+   const hash=id?("id:"+id):[date,amount,desc,inst].join("|");
+   if(S.seen[hash]){dup++;return;}
+   S.seen[hash]=1;
+   S.pending.push({id:uid(),hash,date,desc:desc||cat,amount,inst,cat,memo});
+   added++;});
+  S.pending.sort((a,b)=>a.date<b.date?-1:1);
+  save();render();
+  alert(`取り込み完了：${added}件追加 / 重複${dup}件 / 対象外${skip}件（振替・形式不一致）`);
+ });
+}
+function suggest(tx){
+ for(const r of S.rules){if(r.keyword&&tx.desc.includes(r.keyword))return r;}
+ return null;
+}
+
+/* ============ 未処理取引 ============ */
+RENDER.pending=function(){
+ const rows=S.pending.map(tx=>{
+  const sg=suggest(tx),income=tx.amount>=0;
+  const defAcct=sg?sg.account:(income?"売上高":"雑費");
+  const defTax=sg?sg.tax:(income?"課税売上10%":"課税仕入10%");
+  return `<tr><td style="white-space:nowrap">${tx.date}</td>
+   <td>${esc(tx.desc)}${sg?' <span class="badge">ルール提案</span>':""}
+    <div class="mut">${esc(tx.inst)} ${esc(tx.cat)} ${esc(tx.memo)}</div></td>
+   <td class="n ${income?"pos":"neg"}">${yen(tx.amount)}</td>
+   <td><select id="pa-${tx.id}">${acctOptions(defAcct)}</select></td>
+   <td><select id="pt-${tx.id}">${taxOptions(defTax)}</select></td>
+   <td><input id="pp-${tx.id}" placeholder="取引先" value="${esc(sg?sg.partner||"":"")}" style="width:110px"></td>
+   <td><input id="pr-${tx.id}" type="number" min="1" max="100" value="100" style="width:58px" title="事業割合%">%</td>
+   <td><select id="pw-${tx.id}">${acctOptions("普通預金","資産")}</select></td>
+   <td style="white-space:nowrap"><button class="btn sm gold" onclick="registerTx('${tx.id}')">登録</button>
+    <button class="btn sm gray" onclick="delTx('${tx.id}')">除外</button></td></tr>`;}).join("");
+ return `<div class="card"><h2>取引CSV取り込み（マネーフォワードME）</h2>
+  <p class="mut">マネーフォワードMEの家計簿CSV（日付・内容・金額・保有金融機関・大項目・中項目・メモ・振替・ID等）を取り込みます。振替は除外、IDまたは日付＋金額＋内容＋口座で重複防止します。</p>
+  <input type="file" accept=".csv" onchange="importMFCSV(this)"></div>
+ <div class="card"><h2>未処理取引（${S.pending.length}件）</h2>
+  ${S.pending.length?`<div class="wrap"><table><tr><th>日付</th><th>内容</th><th class="n">金額</th><th>勘定科目</th><th>税区分</th><th>取引先</th><th>事業割合</th><th>相手科目</th><th></th></tr>${rows}</table></div>`
+  :'<p class="mut">未処理取引はありません。CSVを取り込むか、データ管理からサンプルデータを投入してください。</p>'}</div>`;
+};
+function registerTx(id){
+ const tx=S.pending.find(t=>t.id===id);if(!tx)return;
+ const acct=document.getElementById("pa-"+id).value;
+ const tax=document.getElementById("pt-"+id).value;
+ const partner=document.getElementById("pp-"+id).value;
+ const ratio=Math.min(100,Math.max(1,+document.getElementById("pr-"+id).value||100));
+ const wallet=document.getElementById("pw-"+id).value;
+ const amt=Math.abs(tx.amount);let lines;
+ if(tx.amount>=0){lines=[{side:"借",account:wallet,amount:amt,tax:"対象外"},
+   {side:"貸",account:acct,amount:amt,tax}];}
+ else{const biz=Math.round(amt*ratio/100),priv=amt-biz;
+  lines=[{side:"借",account:acct,amount:biz,tax}];
+  if(priv>0)lines.push({side:"借",account:"事業主貸",amount:priv,tax:"対象外"});
+  lines.push({side:"貸",account:wallet,amount:amt,tax:"対象外"});}
+ S.journals.push({id:uid(),date:tx.date,desc:tx.desc,partner,lines});
+ S.pending=S.pending.filter(t=>t.id!==id);
+ // 学習: 同じ摘要のルールがなければ追加
+ if(!S.rules.some(r=>r.keyword===tx.desc)&&tx.desc)
+   S.rules.push({id:uid(),keyword:tx.desc,account:acct,tax,partner});
+ save();render();
+}
+function delTx(id){S.pending=S.pending.filter(t=>t.id!==id);save();render();}
+
+/* ============ 仕訳帳 ============ */
+let jLines=2;
+RENDER.journal=function(){
+ const list=S.journals.filter(j=>inYear(j.date)).slice().sort((a,b)=>a.date<b.date?-1:1);
+ const rows=list.map(j=>{
+  const dr=j.lines.filter(l=>l.side==="借"),cr=j.lines.filter(l=>l.side==="貸");
+  const n=Math.max(dr.length,cr.length);let s="";
+  for(let i=0;i<n;i++){const d=dr[i],c=cr[i];
+   s+=`<tr>${i===0?`<td rowspan="${n}" style="white-space:nowrap">${j.date}</td>`:""}
+    <td>${d?esc(d.account):""}</td><td class="n">${d?yen(d.amount):""}</td>
+    <td>${c?esc(c.account):""}</td><td class="n">${c?yen(c.amount):""}</td>
+    ${i===0?`<td rowspan="${n}">${esc(j.desc)}<div class="mut">${esc(j.partner||"")}</div></td>
+    <td rowspan="${n}"><button class="btn sm danger" onclick="delJournal('${j.id}')">削除</button></td>`:""}</tr>`;}
+  return s;}).join("");
+ const lineRows=Array.from({length:jLines},(_,i)=>`<tr>
+  <td><select id="jl-side-${i}"><option>借</option><option>貸</option></select></td>
+  <td><select id="jl-acct-${i}">${acctOptions(i===0?"消耗品費":"普通預金")}</select></td>
+  <td><input id="jl-amt-${i}" type="number" min="0" style="width:120px"></td>
+  <td><select id="jl-tax-${i}">${taxOptions(i===0?"課税仕入10%":"対象外")}</select></td></tr>`).join("");
+ return `<div class="card"><h2>仕訳を手入力（複合仕訳対応）</h2>
+  <div class="frow">
+   <div><label>日付</label><input type="date" id="j-date" value="${S.year}-01-01"></div>
+   <div><label>摘要</label><input id="j-desc" style="width:220px"></div>
+   <div><label>取引先</label><input id="j-partner" style="width:160px"></div></div>
+  <div class="wrap"><table><tr><th>借/貸</th><th>勘定科目</th><th>金額</th><th>税区分</th></tr>${lineRows}</table></div>
+  <div class="frow" style="margin-top:10px">
+   <button class="btn gray" onclick="jLines++;render()">＋ 行を追加</button>
+   <button class="btn gold" onclick="addJournal()">仕訳を登録</button></div></div>
+ <div class="card"><h2>仕訳帳（${S.year}年・${list.length}件）</h2>
+  ${list.length?`<div class="wrap"><table><tr><th>日付</th><th>借方科目</th><th class="n">借方金額</th><th>貸方科目</th><th class="n">貸方金額</th><th>摘要</th><th></th></tr>${rows}</table></div>`
+  :'<p class="mut">仕訳がありません。</p>'}</div>`;
+};
+function addJournal(){
+ const date=document.getElementById("j-date").value;
+ const desc=document.getElementById("j-desc").value;
+ const partner=document.getElementById("j-partner").value;
+ const lines=[];
+ for(let i=0;i<jLines;i++){
+  const amt=+document.getElementById("jl-amt-"+i).value;
+  if(!amt)continue;
+  lines.push({side:document.getElementById("jl-side-"+i).value,
+   account:document.getElementById("jl-acct-"+i).value,amount:amt,
+   tax:document.getElementById("jl-tax-"+i).value});}
+ const dr=lines.filter(l=>l.side==="借").reduce((s,l)=>s+l.amount,0);
+ const cr=lines.filter(l=>l.side==="貸").reduce((s,l)=>s+l.amount,0);
+ if(!date||lines.length<2){alert("日付と2行以上の仕訳を入力してください");return;}
+ if(dr!==cr){alert(`借方合計 ${yen(dr)} と貸方合計 ${yen(cr)} が一致しません`);return;}
+ S.journals.push({id:uid(),date,desc,partner,lines});jLines=2;save();render();
+}
+function delJournal(id){if(confirm("この仕訳を削除しますか？")){
+ S.journals=S.journals.filter(j=>j.id!==id);save();render();}}
+
+/* ============ 総勘定元帳 ============ */
+let ledgerAcct="普通預金";
+RENDER.ledger=function(){
+ const entries=[];
+ S.journals.filter(j=>inYear(j.date)).slice().sort((a,b)=>a.date<b.date?-1:1).forEach(j=>{
+  j.lines.filter(l=>l.account===ledgerAcct).forEach(l=>{
+   const other=j.lines.filter(x=>x!==l).map(x=>x.account).join("・");
+   entries.push({date:j.date,desc:j.desc,other,dr:l.side==="借"?l.amount:0,cr:l.side==="貸"?l.amount:0});});});
+ let bal=0;
+ const rows=entries.map(e=>{bal+=e.dr-e.cr;
+  return `<tr><td>${e.date}</td><td>${esc(e.desc)}</td><td>${esc(e.other)}</td>
+   <td class="n">${e.dr?yen(e.dr):""}</td><td class="n">${e.cr?yen(e.cr):""}</td><td class="n">${yen(bal)}</td></tr>`;}).join("");
+ return `<div class="card"><h2>総勘定元帳</h2>
+  <div class="frow"><div><label>勘定科目</label>
+  <select onchange="ledgerAcct=this.value;render()">${acctOptions(ledgerAcct)}</select></div></div>
+  ${entries.length?`<div class="wrap"><table><tr><th>日付</th><th>摘要</th><th>相手科目</th><th class="n">借方</th><th class="n">貸方</th><th class="n">残高（借方−貸方）</th></tr>${rows}</table></div>`
+  :'<p class="mut">この科目の仕訳はありません。現金・普通預金を選ぶと出納帳として使えます。</p>'}</div>`;
+};
+/* ============ 損益計算書・貸借対照表 ============ */
+function plTable(){
+ const p=plData();
+ const r=p.rev.map(x=>`<tr><td>${esc(x[0])}</td><td class="n">${yen(x[1])}</td></tr>`).join("");
+ const e=p.exp.map(x=>`<tr><td>${esc(x[0])}</td><td class="n">${yen(x[1])}</td></tr>`).join("");
+ return `<div class="wrap"><table>
+  <tr><th colspan="2">売上・収入</th></tr>${r||'<tr><td colspan="2" class="mut">なし</td></tr>'}
+  <tr class="tot"><td>収入合計</td><td class="n">${yen(p.tr)}</td></tr>
+  <tr><th colspan="2">経費</th></tr>${e||'<tr><td colspan="2" class="mut">なし</td></tr>'}
+  <tr class="tot"><td>経費合計</td><td class="n">${yen(p.te)}</td></tr>
+  <tr class="tot"><td>所得金額（青色申告特別控除前）</td><td class="n">${yen(p.profit)}</td></tr>
+  <tr><td>青色申告特別控除額（65万円）</td><td class="n">${yen(Math.min(650000,Math.max(0,p.profit)))}</td></tr>
+  <tr class="tot"><td>青色申告特別控除後の所得金額</td><td class="n">${yen(p.profit-Math.min(650000,Math.max(0,p.profit)))}</td></tr>
+ </table></div>`;
+}
+RENDER.pl=()=>`<div class="card"><h2>損益計算書（${S.year}年1月1日〜12月31日）</h2>${plTable()}</div>`;
+function bsData(){
+ const b=balances(),p=plData();let assets=[],liabs=[],equity=[],ta=0,tl=0,teq=0;
+ S.accounts.forEach(a=>{const v=b[a.name]||0;if(!v)return;
+  if(a.cat==="資産"){assets.push([a.name,v]);ta+=v;}
+  if(a.cat==="負債"){liabs.push([a.name,-v]);tl+=-v;}
+  if(a.cat==="純資産"){equity.push([a.name,-v]);teq+=-v;}});
+ equity.push(["当期利益（青色申告特別控除前）",p.profit]);teq+=p.profit;
+ return{assets,liabs,equity,ta,tl,teq};
+}
+function bsTable(){
+ const d=bsData();
+ const sec=(title,items,total)=>`<tr><th colspan="2">${title}</th></tr>`+
+  (items.map(x=>`<tr><td>${esc(x[0])}</td><td class="n">${yen(x[1])}</td></tr>`).join("")||'<tr><td colspan="2" class="mut">なし</td></tr>')+
+  `<tr class="tot"><td>${title}合計</td><td class="n">${yen(total)}</td></tr>`;
+ return `<div class="wrap"><table>${sec("資産",d.assets,d.ta)}${sec("負債",d.liabs,d.tl)}${sec("純資産",d.equity,d.teq)}
+  <tr class="tot"><td>負債・純資産合計</td><td class="n">${yen(d.tl+d.teq)}</td></tr></table></div>
+  <p class="mut">貸借差額：${yen(d.ta-(d.tl+d.teq))}円（0であれば一致。差額が出る場合は下の開始残高の入力をご確認ください）</p>`;
+}
+function openingOf(year){return (S.opening&&S.opening[year||S.year])||{};}
+function openingInputCard(){
+ const opening=openingOf();
+ let ta=0,tl=0,teq=0;
+ const sec=(cat)=>{
+  const rows=S.accounts.filter(a=>a.cat===cat).map(a=>{
+   const signed=+opening[a.name]||0;
+   const disp=cat==="資産"?signed:-signed;
+   if(cat==="資産")ta+=disp;else if(cat==="負債")tl+=disp;else teq+=disp;
+   return `<tr><td>${esc(a.name)}</td><td class="n"><input type="number" class="opening-input" data-account="${esc(a.name)}" data-cat="${cat}" value="${disp||""}" placeholder="0" style="width:150px;text-align:right"></td></tr>`;}).join("");
+  return `<tr><th colspan="2">${cat}</th></tr>${rows}`;};
+ const body=sec("資産")+sec("負債")+sec("純資産");
+ const diff=ta-(tl+teq);
+ return `<div class="card"><h2>開始残高（${S.year}年1月1日現在）</h2>
+  <p class="mut">前年12月31日時点の貸借対照表の金額を入力してください。資産・負債・純資産の金額はそのまま正の数で入力します（マイナス残高の科目は負の数）。保存すると貸借対照表と青色申告決算書の残高に反映されます。freeeの仕訳帳CSVを取り込んだ場合は、1月1日の振替仕訳で元入金・事業主貸・事業主借が既に入っているため、開始残高には資産と負債だけを入力し、純資産（元入金など）は入力しないでください。その場合、下の開始残高の貸借差額は0になりませんが、貸借対照表全体の貸借差額が0になれば一致しています。</p>
+  <div class="wrap"><table><tr><th>勘定科目</th><th class="n">開始残高（円）</th></tr>${body}
+  <tr class="tot"><td>資産合計</td><td class="n">${yen(ta)}</td></tr>
+  <tr class="tot"><td>負債・純資産合計</td><td class="n">${yen(tl+teq)}</td></tr></table></div>
+  <p class="${diff===0?"pos":"neg"}">開始残高の貸借差額：${yen(diff)}円（freee仕訳帳CSVを取り込んだ場合は資産・負債だけの入力になるため0にはなりません。上の貸借対照表の貸借差額が0かどうかで確認してください）</p>
+  <button class="btn gold" onclick="saveOpening()">開始残高を保存</button></div>`;
+}
+function saveOpening(){
+ if(!S.opening)S.opening={};
+ const opening={};
+ document.querySelectorAll(".opening-input").forEach(inp=>{
+  const disp=parseFloat(String(inp.value).replace(/,/g,""))||0;
+  if(!disp)return;
+  opening[inp.dataset.account]=inp.dataset.cat==="資産"?Math.round(disp):-Math.round(disp);});
+ S.opening[S.year]=opening;save();render();
+ alert("開始残高を保存しました");
+}
+RENDER.bs=()=>`<div class="card"><h2>貸借対照表（${S.year}年12月31日現在）</h2>${bsTable()}</div>${openingInputCard()}`;
+
+/* ============ 青色申告決算書 ============ */
+RENDER.aoiro=function(){
+ const ms=monthly(),p=plData();
+ const mrows=ms.map((m,i)=>`<tr><td>${i+1}月</td><td class="n">${yen(m.rev)}</td><td class="n">${yen(m.purchase)}</td></tr>`).join("");
+ const arows=S.assets.map(a=>`<tr><td>${esc(a.name)}</td><td>${a.date}</td><td class="n">${yen(+a.cost)}</td>
+  <td class="n">${a.life}年</td><td>定額法</td><td class="n">${yen(depreciation(a,S.year))}</td>
+  <td class="n">${yen(bookValue(a,S.year))}</td></tr>`).join("");
+ const depTotal=S.assets.reduce((s,a)=>s+depreciation(a,S.year),0);
+ return `<div class="card"><h2>青色申告決算書（${S.year}年分）数値確認</h2>
+  <p class="mut">e-Taxへの転記用に各表の数値を表示します。減価償却費は固定資産台帳の計算値です（仕訳への計上は別途「固定資産」画面から一括計上できます）。</p>
+  <button class="btn gold" onclick="exportAoiroCSV()">決算書CSVを出力（e-Tax転記用）</button></div>
+ <div class="card"><h2>① 損益計算書</h2>${plTable()}</div>
+ <div class="card"><h2>② 月別売上（収入）金額及び仕入金額</h2><div class="wrap"><table>
+  <tr><th>月</th><th class="n">売上（収入）金額</th><th class="n">仕入金額</th></tr>${mrows}
+  <tr class="tot"><td>合計</td><td class="n">${yen(ms.reduce((s,m)=>s+m.rev,0))}</td>
+  <td class="n">${yen(ms.reduce((s,m)=>s+m.purchase,0))}</td></tr></table></div></div>
+ <div class="card"><h2>③ 減価償却費の計算</h2>
+  ${S.assets.length?`<div class="wrap"><table><tr><th>資産名</th><th>取得年月</th><th class="n">取得価額</th><th class="n">耐用年数</th><th>償却方法</th><th class="n">本年分の償却費</th><th class="n">期末未償却残高</th></tr>${arows}
+  <tr class="tot"><td colspan="5">合計</td><td class="n">${yen(depTotal)}</td><td></td></tr></table></div>`
+  :'<p class="mut">固定資産が登録されていません。</p>'}</div>
+ <div class="card"><h2>④ 貸借対照表</h2>${bsTable()}</div>`;
+};
+function download(name,text,type){
+ type=type||"text/csv";
+ let url="";
+ try{
+  const bom=type.indexOf("json")>=0?"":"\uFEFF"; // JSONにはBOMを付けない
+  url=URL.createObjectURL(new Blob([bom+text],{type:type}));
+  const a=document.createElement("a");
+  a.href=url;a.download=name;a.style.display="none";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(()=>{a.remove();},1000);
+  setTimeout(()=>{try{URL.revokeObjectURL(url);}catch(e){}},60000);
+ }catch(e){/* ダウンロード不可環境では下のモーダルで代替 */}
+ showDownloadFallback(name,text,url);
+}
+// iframe/プレビュー環境でダウンロードがブロックされても必ず反応するフォールバック表示
+function showDownloadFallback(name,text,url){
+ const old=document.getElementById("dl-modal");if(old)old.remove();
+ const bg=document.createElement("div");bg.className="modal-bg";bg.id="dl-modal";
+ const box=document.createElement("div");box.className="modal";
+ const h=document.createElement("h2");h.textContent="ファイルの書き出し："+name;box.appendChild(h);
+ const note=document.createElement("p");note.className="mut";
+ note.textContent="ダウンロードが始まらない場合は、下の「新規タブで開く」から保存するか、テキストをコピーしてファイルに貼り付けて保存してください。";
+ box.appendChild(note);
+ const ta=document.createElement("textarea");ta.readOnly=true;ta.value=text;ta.id="dl-text";box.appendChild(ta);
+ const row=document.createElement("div");row.className="frow";row.style.marginTop="12px";
+ if(url){
+  const open=document.createElement("a");open.href=url;open.target="_blank";open.rel="noopener";
+  open.className="btn";open.style.textDecoration="none";open.textContent="新規タブで開く";
+  row.appendChild(open);
+  const dl=document.createElement("a");dl.href=url;dl.download=name;
+  dl.className="btn gray";dl.style.textDecoration="none";dl.textContent="もう一度ダウンロード";
+  row.appendChild(dl);
+ }
+ const copy=document.createElement("button");copy.className="btn gold";copy.textContent="テキストをコピー";
+ copy.onclick=async()=>{
+  try{await navigator.clipboard.writeText(text);copy.textContent="コピーしました";}
+  catch(e){ta.focus();ta.select();try{document.execCommand("copy");copy.textContent="コピーしました";}
+   catch(e2){copy.textContent="コピーできませんでした（手動で選択してください）";}}
+ };
+ row.appendChild(copy);
+ const close=document.createElement("button");close.className="btn gray";close.textContent="閉じる";
+ close.onclick=()=>bg.remove();row.appendChild(close);
+ box.appendChild(row);bg.appendChild(box);
+ bg.addEventListener("click",e=>{if(e.target===bg)bg.remove();});
+ document.body.appendChild(bg);
+}
+function exportAoiroCSV(){
+ const p=plData(),ms=monthly(),d=bsData();let out=`青色申告決算書,${S.year}年分\n\n損益計算書\n`;
+ p.rev.forEach(x=>out+=`${x[0]},${Math.round(x[1])}\n`);
+ out+=`収入合計,${Math.round(p.tr)}\n`;
+ p.exp.forEach(x=>out+=`${x[0]},${Math.round(x[1])}\n`);
+ out+=`経費合計,${Math.round(p.te)}\n所得金額（控除前）,${Math.round(p.profit)}\n`;
+ out+=`青色申告特別控除額,${Math.min(650000,Math.max(0,Math.round(p.profit)))}\n\n月別売上・仕入\n月,売上,仕入\n`;
+ ms.forEach((m,i)=>out+=`${i+1},${Math.round(m.rev)},${Math.round(m.purchase)}\n`);
+ out+=`\n減価償却費の計算\n資産名,取得年月,取得価額,耐用年数,本年分償却費,期末未償却残高\n`;
+ S.assets.forEach(a=>out+=`${a.name},${a.date},${a.cost},${a.life},${depreciation(a,S.year)},${bookValue(a,S.year)}\n`);
+ out+=`\n貸借対照表\n`;
+ [["資産",d.assets],["負債",d.liabs],["純資産",d.equity]].forEach(([t,items])=>{
+  out+=t+"\n";items.forEach(x=>out+=`${x[0]},${Math.round(x[1])}\n`);});
+ download(`aoiro-${S.year}.csv`,out);
+}
+
+/* ============ 勘定科目 ============ */
+let freeeAccountsResult="";
+function freeeAccountsCard(){
+ return `<div class="card"><h2>freee勘定科目CSVの取り込み</h2>
+  <p class="mut">freeeからエクスポートした勘定科目CSV（Shift_JIS／UTF-8両対応）を取り込みます。区分は大分類・小分類から判定し、既存科目はfreeeの区分・決算書表示名に合わせて更新します。</p>
+  <input type="file" accept=".csv" onchange="importFreeeAccounts(this)">
+  ${freeeAccountsResult?`<p class="mut" style="margin-top:8px">${esc(freeeAccountsResult)}</p>`:""}</div>`;
+}
+RENDER.accounts=function(){
+ const rows=S.accounts.map((a,i)=>`<tr><td>${esc(a.name)}${a.displayName&&a.displayName!==a.name?` <span class="mut">（決算書：${esc(a.displayName)}）</span>`:""}</td><td>${a.cat}</td>
+  <td><button class="btn sm danger" onclick="delAccount(${i})">削除</button></td></tr>`).join("");
+ return `<div class="card"><h2>勘定科目の追加</h2><div class="frow">
+  <div><label>科目名</label><input id="ac-name"></div>
+  <div><label>区分</label><select id="ac-cat">${CATS.map(c=>`<option>${c}</option>`).join("")}</select></div>
+  <button class="btn gold" onclick="addAccount()">追加</button></div></div>
+ ${freeeAccountsCard()}
+ <div class="card"><h2>勘定科目一覧（${S.accounts.length}件）</h2>
+  <div class="wrap"><table><tr><th>科目名</th><th>区分</th><th></th></tr>${rows}</table></div></div>`;
+};
+function addAccount(){
+ const name=document.getElementById("ac-name").value.trim();
+ const cat=document.getElementById("ac-cat").value;
+ if(!name)return;
+ if(S.accounts.some(a=>a.name===name)){alert("同名の科目があります");return;}
+ S.accounts.push({name,cat});save();render();
+}
+function delAccount(i){
+ const a=S.accounts[i];
+ if(S.journals.some(j=>j.lines.some(l=>l.account===a.name))){
+  alert("仕訳で使用中のため削除できません");return;}
+ if(confirm(`「${a.name}」を削除しますか？`)){S.accounts.splice(i,1);save();render();}
+}
+function guessCat(name){
+ const std=STD_ACCOUNTS.find(a=>a[0]===name);if(std)return std[1];
+ if(/預金|現金|売掛|未収|前払|仮払|建物|車両|備品|土地|貸付|棚卸|商品/.test(name))return "資産";
+ if(/買掛|未払|預り|借入|仮受|前受/.test(name))return "負債";
+ if(/元入金|資本/.test(name))return "純資産";
+ if(/売上|収入|受取|雑収入/.test(name))return "収益";
+ return "費用";
+}
+// freee勘定科目CSVの大分類・小分類からアプリの科目区分を判定
+function freeeAccountCat(name,big,small){
+ if(name==="事業主貸"||small==="事業主貸")return "資産";
+ if(name==="事業主借"||small==="事業主借")return "負債";
+ if(name==="元入金"||small==="元入金")return "純資産";
+ if(big==="資産")return "資産";
+ if(big==="負債")return "負債";
+ if(big==="資本")return "純資産";
+ if(big==="振替")return "純資産"; // 損益（税引前所得処分）等。損益計算には含めない
+ if(big==="損益")return small==="収入金額"?"収益":"費用";
+ return null;
+}
+function importFreeeAccounts(input){
+ readFileAuto(input,text=>{
+  const rows=parseCSV(text);if(rows.length<2){alert("CSVにデータがありません");return;}
+  const head=rows[0];let added=0,updated=0,skip=0;
+  rows.slice(1).forEach(r=>{
+   const name=pick(r,head,["勘定科目名","勘定科目","科目名","名称","name"]);
+   if(!name){skip++;return;}
+   const big=pick(r,head,["大分類"]),small=pick(r,head,["小分類"]);
+   const displayName=pick(r,head,["表示名（決算書）","表示名"]);
+   const catRaw=pick(r,head,["区分","カテゴリ"]);
+   const cat=freeeAccountCat(name,big,small)
+     ||(CATS.includes(catRaw)?catRaw:guessCat(name));
+   const ex=S.accounts.find(a=>a.name===name);
+   if(ex){ // 既存科目はfreeeの区分・表示名に合わせて更新
+    if(ex.cat!==cat||(displayName&&ex.displayName!==displayName)){
+     ex.cat=cat;if(displayName)ex.displayName=displayName;updated++;}
+    else skip++;
+    return;}
+   const a={name,cat};if(displayName)a.displayName=displayName;
+   S.accounts.push(a);added++;});
+  freeeAccountsResult=`取り込み結果：${added}件追加 / ${updated}件更新 / ${skip}件スキップ（勘定科目は現在${S.accounts.length}件）`;
+  save();render();
+  alert(`勘定科目を取り込みました：${added}件追加 / ${updated}件更新 / ${skip}件スキップ`);
+ });
+}
+
+/* ============ 自動仕訳ルール ============ */
+RENDER.rules=function(){
+ const rows=S.rules.map(r=>`<tr><td>${esc(r.keyword)}</td><td>${esc(r.account)}</td>
+  <td>${esc(r.tax)}</td><td>${esc(r.partner||"")}</td>
+  <td><button class="btn sm danger" onclick="delRule('${r.id}')">削除</button></td></tr>`).join("");
+ return `<div class="card"><h2>ルールの追加</h2>
+  <p class="mut">未処理取引の内容にキーワードが含まれると、勘定科目・税区分・取引先を自動提案します。未処理取引を登録すると、その内容でも自動学習します。</p>
+  <div class="frow">
+   <div><label>キーワード（摘要に含まれる文字）</label><input id="rl-kw" style="width:200px"></div>
+   <div><label>勘定科目</label><select id="rl-acct">${acctOptions("雑費")}</select></div>
+   <div><label>税区分</label><select id="rl-tax">${taxOptions("課税仕入10%")}</select></div>
+   <div><label>取引先</label><input id="rl-partner"></div>
+   <button class="btn gold" onclick="addRule()">追加</button></div></div>
+ <div class="card"><h2>ルール一覧（${S.rules.length}件）</h2>
+  ${S.rules.length?`<div class="wrap"><table><tr><th>キーワード</th><th>勘定科目</th><th>税区分</th><th>取引先</th><th></th></tr>${rows}</table></div>`
+  :'<p class="mut">ルールはまだありません。</p>'}</div>`;
+};
+function addRule(){
+ const keyword=document.getElementById("rl-kw").value.trim();if(!keyword)return;
+ S.rules.push({id:uid(),keyword,account:document.getElementById("rl-acct").value,
+  tax:document.getElementById("rl-tax").value,partner:document.getElementById("rl-partner").value});
+ save();render();
+}
+function delRule(id){S.rules=S.rules.filter(r=>r.id!==id);save();render();}
+/* ============ 固定資産 ============ */
+RENDER.assets=function(){
+ const rows=S.assets.map(a=>`<tr><td>${esc(a.name)}</td><td>${a.date}</td>
+  <td class="n">${yen(+a.cost)}</td><td class="n">${a.life}年</td><td>定額法</td>
+  <td class="n">${yen(depreciation(a,S.year))}</td><td class="n">${yen(bookValue(a,S.year))}</td>
+  <td><button class="btn sm danger" onclick="delAsset('${a.id}')">削除</button></td></tr>`).join("");
+ const total=S.assets.reduce((s,a)=>s+depreciation(a,S.year),0);
+ return `<div class="card"><h2>固定資産の登録</h2>
+  <p class="mut">定額法・月割計算（取得月から償却開始、備忘価額1円）。取得価額30万円未満の少額減価償却資産の特例を使う場合は、耐用年数を1年として登録してください。</p>
+  <div class="frow">
+   <div><label>資産名</label><input id="as-name" style="width:180px"></div>
+   <div><label>取得日</label><input type="date" id="as-date"></div>
+   <div><label>取得価額（円）</label><input type="number" id="as-cost" min="0" style="width:130px"></div>
+   <div><label>耐用年数</label><input type="number" id="as-life" min="1" value="5" style="width:80px"></div>
+   <button class="btn gold" onclick="addAsset()">登録</button></div></div>
+ <div class="card"><h2>固定資産台帳（${S.year}年）</h2>
+  ${S.assets.length?`<div class="wrap"><table><tr><th>資産名</th><th>取得日</th><th class="n">取得価額</th><th class="n">耐用年数</th><th>方法</th><th class="n">本年分の償却費</th><th class="n">期末簿価</th><th></th></tr>${rows}
+  <tr class="tot"><td colspan="5">合計</td><td class="n">${yen(total)}</td><td></td><td></td></tr></table></div>
+  <div class="frow" style="margin-top:12px">
+   <button class="btn" onclick="postDepreciation()">減価償却費を仕訳に一括計上（12/31）</button></div>
+  <p class="mut">借方：減価償却費 ／ 貸方：工具器具備品（直接法）で計上します。資産科目が異なる場合は仕訳帳で修正してください。</p>`
+  :'<p class="mut">固定資産が登録されていません。</p>'}</div>`;
+};
+function addAsset(){
+ const name=document.getElementById("as-name").value.trim();
+ const date=document.getElementById("as-date").value;
+ const cost=+document.getElementById("as-cost").value;
+ const life=+document.getElementById("as-life").value;
+ if(!name||!date||!cost||!life){alert("資産名・取得日・取得価額・耐用年数を入力してください");return;}
+ S.assets.push({id:uid(),name,date,cost,life});save();render();
+}
+function delAsset(id){if(confirm("この固定資産を削除しますか？")){
+ S.assets=S.assets.filter(a=>a.id!==id);save();render();}}
+function postDepreciation(){
+ const total=S.assets.reduce((s,a)=>s+depreciation(a,S.year),0);
+ if(!total){alert("本年分の償却費がありません");return;}
+ if(S.journals.some(j=>j.desc==="減価償却費の計上"&&inYear(j.date))){
+  if(!confirm("今年分の減価償却仕訳が既にあります。追加で計上しますか？"))return;}
+ S.journals.push({id:uid(),date:S.year+"-12-31",desc:"減価償却費の計上",partner:"",
+  lines:[{side:"借",account:"減価償却費",amount:total,tax:"対象外"},
+         {side:"貸",account:"工具器具備品",amount:total,tax:"対象外"}]});
+ save();alert(`減価償却費 ${yen(total)}円を計上しました`);render();
+}
+
+/* ============ データ管理 ============ */
+RENDER.data=function(){
+ return `<div class="card"><h2>データ管理</h2>
+  <p class="mut">データはこのブラウザのlocalStorageに保存されます。定期的にJSONを書き出してバックアップしてください。</p>
+  <div class="frow">
+   <button class="btn" onclick="exportJSON()">JSONを書き出す（バックアップ）</button>
+   <div><label>JSONを読み込む（復元・上書き）</label>
+    <input type="file" accept=".json" onchange="importJSON(this)"></div></div>
+  <div class="frow">
+   <div><label>freee仕訳帳CSVインポート（UTF-8／Shift_JIS両対応）</label>
+    <input type="file" accept=".csv" onchange="importFreeeJournal(this)"></div></div>
+  <p class="mut">freee会計の仕訳帳CSV（汎用形式・旧形式）を取り込みます。複合仕訳は仕訳番号／取引番号でまとめ、存在しない勘定科目は自動追加、既存仕訳と重複するものは除いて取り込みます。</p>
+  ${freeeImportResult?`<div class="card" style="background:#f7f9fd"><h2>freeeインポート結果</h2>${freeeImportResult}</div>`:""}
+  ${freeeAccountsCard()}
+  <div class="frow">
+   <button class="btn gold" onclick="loadSample()">サンプルデータを投入（デモ用）</button>
+   <button class="btn danger" onclick="clearAll()">全データを初期化</button></div>
+  <p class="mut">現在のデータ：仕訳 ${S.journals.length}件 ／ 未処理 ${S.pending.length}件 ／ 勘定科目 ${S.accounts.length}件 ／ ルール ${S.rules.length}件 ／ 固定資産 ${S.assets.length}件</p></p></div>
+ ${driveSyncCard()}`;
+};
+
+/* ============ freee仕訳帳CSVインポート ============ */
+let freeeImportResult="";
+function decodeCSVBytes(buf){
+ const u8=new Uint8Array(buf);
+ // BOM付きUTF-8
+ if(u8.length>=3&&u8[0]===0xEF&&u8[1]===0xBB&&u8[2]===0xBF)
+  return new TextDecoder("utf-8").decode(buf);
+ const utf8=new TextDecoder("utf-8").decode(buf);
+ // 文字化け判定: 置換文字が多い、または日本語がほぼ無い場合はShift_JISを試す
+ const bad=(utf8.match(/\uFFFD/g)||[]).length;
+ const jp=(utf8.match(/[\u3040-\u30FF\u4E00-\u9FFF]/g)||[]).length;
+ if(bad===0&&jp>0)return utf8;
+ try{
+  const sjis=new TextDecoder("shift_jis").decode(buf);
+  const sjisJp=(sjis.match(/[\u3040-\u30FF\u4E00-\u9FFF]/g)||[]).length;
+  if(sjisJp>jp)return sjis;
+ }catch(e){}
+ return utf8;
+}
+function mapFreeeTax(raw,unknown){
+ // freee略記（課対仕入10%・課対仕入8%（軽）・非課仕入 等）や全角表記を正規化
+ let t=String(raw||"").trim().replace(/[\s　]/g,"")
+  .replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0))
+  .replace(/％/g,"%").replace(/（/g,"(").replace(/）/g,")");
+ if(!t)return "対象外";
+ const has8=/8%|軽減|\(軽\)/.test(t);
+ if(/非課/.test(t))return "非課税";           // 非課税・非課仕入・非課売上
+ if(/不課/.test(t))return "不課税";           // 不課税・不課仕入
+ if(/対象外|免税|輸出/.test(t))return "対象外";
+ if(/売上/.test(t))return has8?"課税売上8%（軽減）":"課税売上10%"; // 課税売上・課対売上
+ if(/仕入/.test(t))return has8?"課税仕入8%（軽減）":"課税仕入10%"; // 課税仕入・課対仕入・インボイス表記
+ if(TAXES.includes(t))return t;
+ if(unknown)unknown[t]=(unknown[t]||0)+1;
+ return "対象外";
+}
+function journalSig(j){
+ const lines=j.lines.map(l=>[l.side,l.account,l.amount].join(":")).sort().join(";");
+ // freee仕訳番号がある場合はそれを識別子に含める（同日・同額・同摘要の別仕訳を重複扱いしない）
+ return [j.date,j.freeeNum||"",j.desc||"",lines].join("|");
+}
+function importFreeeJournal(input){
+ const f=input.files[0];if(!f)return;
+ const r=new FileReader();
+ r.onload=()=>{
+  const text=decodeCSVBytes(r.result);
+  const rows=parseCSV(text);
+  if(rows.length<2){alert("CSVにデータがありません");return;}
+  const head=rows[0].map(h=>String(h).trim().replace(/[\s　]/g,""));
+  const col=(names)=>{for(const n of names){const i=head.indexOf(n);if(i>=0)return i;}return -1;};
+  const C={
+   date:col(["取引日","日付","発生日","仕訳日"]),
+   num:col(["仕訳番号","取引番号","伝票番号","仕訳ID","取引ID","番号"]),
+   dAcct:col(["借方勘定科目","借方科目"]),dSub:col(["借方補助科目"]),
+   dPartner:col(["借方取引先"]),dTax:col(["借方税区分"]),dAmt:col(["借方金額","借方金額（円）"]),
+   cAcct:col(["貸方勘定科目","貸方科目"]),cSub:col(["貸方補助科目"]),
+   cPartner:col(["貸方取引先"]),cTax:col(["貸方税区分"]),cAmt:col(["貸方金額","貸方金額（円）"]),
+   desc:col(["摘要","備考","メモ","内容"])};
+  if(C.date<0||C.dAcct<0||C.cAcct<0){
+   alert("freee仕訳帳CSVの形式として認識できませんでした（取引日・借方勘定科目・貸方勘定科目の列が必要です）");return;}
+  const cell=(row,i)=>i>=0&&row[i]!=null?String(row[i]).trim():"";
+  const amt=(row,i)=>{const v=cell(row,i).replace(/[,\s円]/g,"").replace(/^△/,"-");
+   const n=parseFloat(v);return isNaN(n)?0:Math.round(n);};
+  const unknownTax={},addedAccounts=[];
+  const ensureAccount=(name)=>{
+   if(!S.accounts.some(a=>a.name===name)){
+    S.accounts.push({name,cat:guessCat(name)});addedAccounts.push(name);}};
+  const acctName=(row,ai,si)=>{
+   let n=cell(row,ai);const sub=cell(row,si);
+   if(n&&sub&&sub!==n)n=n+"（"+sub+"）";
+   return n;};
+  // 行→明細、仕訳番号でグルーピング
+  const groups=new Map();let seq=0,skipRows=0;
+  rows.slice(1).forEach(row=>{
+   const date=normDate(cell(row,C.date));
+   const dName=acctName(row,C.dAcct,C.dSub),cName=acctName(row,C.cAcct,C.cSub);
+   const dAmt=amt(row,C.dAmt),cAmt=amt(row,C.cAmt);
+   if(!date||(!dName&&!cName)){skipRows++;return;}
+   const num=cell(row,C.num);
+   const key=num?("n:"+num+"|"+date):("r:"+(seq++));
+   if(!groups.has(key))groups.set(key,{date,desc:cell(row,C.desc),freeeNum:num,
+    partner:cell(row,C.dPartner)||cell(row,C.cPartner),lines:[]});
+   const g=groups.get(key);
+   if(!g.desc)g.desc=cell(row,C.desc);
+   if(!g.partner)g.partner=cell(row,C.dPartner)||cell(row,C.cPartner);
+   if(dName&&dAmt!==0){ensureAccount(dName);
+    g.lines.push({side:"借",account:dName,amount:Math.abs(dAmt),
+     tax:mapFreeeTax(cell(row,C.dTax),unknownTax)});}
+   if(cName&&cAmt!==0){ensureAccount(cName);
+    g.lines.push({side:"貸",account:cName,amount:Math.abs(cAmt),
+     tax:mapFreeeTax(cell(row,C.cTax),unknownTax)});}
+  });
+  const existing=new Set(S.journals.map(journalSig));
+  let added=0,dup=0,unbalanced=0,empty=0,opening=0;
+  groups.forEach(g=>{
+   if(g.lines.length<2){empty++;return;}
+   const dr=g.lines.filter(l=>l.side==="借").reduce((s,l)=>s+l.amount,0);
+   const cr=g.lines.filter(l=>l.side==="貸").reduce((s,l)=>s+l.amount,0);
+   if(dr!==cr)unbalanced++;
+   const j={id:uid(),date:g.date,desc:g.desc,partner:g.partner,lines:g.lines};
+   if(g.freeeNum)j.freeeNum=g.freeeNum;
+   const sig=journalSig(j);
+   if(existing.has(sig)){dup++;return;}
+   existing.add(sig);S.journals.push(j);added++;
+   if(g.lines.some(l=>["元入金","損益"].includes(l.account)))opening++;});
+  S.journals.sort((a,b)=>a.date<b.date?-1:1);
+  const unknownList=Object.entries(unknownTax)
+   .map(([k,v])=>`${esc(k)}（${v}件）`).join("、");
+  freeeImportResult=
+   `<p>取り込み完了：<b>${added}件</b>の仕訳を追加しました。</p>`+
+   `<p class="mut">重複スキップ ${dup}件 ／ 明細不足スキップ ${empty}件 ／ 対象外行 ${skipRows}件`+
+   (unbalanced?` ／ 借貸不一致 ${unbalanced}件（取り込み済み・要確認）`:"")+
+   (opening?` ／ 期首・振替仕訳（元入金・損益を含む） ${opening}件`:"")+`</p>`+
+   (addedAccounts.length?`<p class="mut">自動追加した勘定科目（${addedAccounts.length}件）：${addedAccounts.map(esc).join("、")}</p>`:"")+
+   (unknownList?`<p class="mut">未知の税区分（対象外として処理）：${unknownList}</p>`:"");
+  save();render();
+  alert(`freee仕訳帳CSVを取り込みました：${added}件追加 / 重複${dup}件スキップ`);
+ };
+ r.readAsArrayBuffer(f);
+}
+
+function exportJSON(){download("keiri-backup-"+S.year+".json",JSON.stringify(S,null,2),"application/json");}
+function importJSON(input){
+ readFile(input,text=>{
+  try{const d=JSON.parse(text);
+   if(!d.accounts||!d.journals)throw new Error("形式が違います");
+   if(!confirm("現在のデータを上書きして復元しますか？"))return;
+   S=Object.assign(blank(),d);save();render();alert("復元しました");
+  }catch(e){alert("読み込めませんでした："+e.message);}
+ });
+}
+function clearAll(){
+ if(confirm("全データを初期化しますか？この操作は戻せません。")){
+  S=blank();save();render();}
+}
+function loadSample(){
+ const y=S.year;
+ const J=(m,d,desc,partner,lines)=>({id:uid(),date:`${y}-${String(m).padStart(2,"0")}-${String(d).padStart(2,"0")}`,desc,partner,lines});
+ const L=(side,account,amount,tax)=>({side,account,amount,tax:tax||"対象外"});
+ S.journals.push(
+  J(1,5,"顧問料入金","A社",[L("借","普通預金",330000),L("貸","売上高",330000,"課税売上10%")]),
+  J(1,10,"事務所家賃","不動産会社",[L("借","地代家賃",88000,"課税仕入10%"),L("貸","普通預金",88000)]),
+  J(2,3,"書籍購入","書店",[L("借","新聞図書費",8800,"課税仕入8%（軽減）"),L("貸","現金",8800)]),
+  J(2,15,"相談料入金","B様",[L("借","普通預金",55000),L("貸","売上高",55000,"課税売上10%")]),
+  J(2,20,"事務所家賃","不動産会社",[L("借","地代家賃",88000,"課税仕入10%"),L("貸","普通預金",88000)]),
+  J(3,1,"通信費","通信会社",[L("借","通信費",6600,"課税仕入10%"),L("貸","普通預金",6600)]),
+  J(3,15,"顧問料入金","A社",[L("借","普通預金",330000),L("貸","売上高",330000,"課税売上10%")]),
+  J(3,20,"交通費","JR",[L("借","旅費交通費",1320,"課税仕入10%"),L("貸","現金",1320)]),
+  J(4,10,"事務所家賃","不動産会社",[L("借","地代家賃",88000,"課税仕入10%"),L("貸","普通預金",88000)]),
+  J(4,25,"申請代行報酬","C社",[L("借","普通預金",198000),L("貸","売上高",198000,"課税売上10%")]),
+  J(5,12,"消耗品購入","文具店",[L("借","消耗品費",11000,"課税仕入10%"),L("貸","現金",11000)]),
+  J(5,20,"相談料入金","D様",[L("借","普通預金",77000),L("貸","売上高",77000,"課税売上10%")]),
+  J(6,15,"顧問料入金","A社",[L("借","普通預金",330000),L("貸","売上高",330000,"課税売上10%")]),
+  J(6,28,"広告費","広告会社",[L("借","広告宣伝費",33000,"課税仕入10%"),L("貸","普通預金",33000)]),
+  J(7,10,"事務所家賃","不動産会社",[L("借","地代家賃",88000,"課税仕入10%"),L("貸","普通預金",88000)]),
+  J(7,22,"申請代行報酬","E社",[L("借","普通預金",154000),L("貸","売上高",154000,"課税売上10%")]),
+  J(8,5,"通信費","通信会社",[L("借","通信費",6600,"課税仕入10%"),L("貸","普通預金",6600)]),
+  J(8,19,"相談料入金","F様",[L("借","普通預金",44000),L("貸","売上高",44000,"課税売上10%")]),
+  J(9,15,"顧問料入金","A社",[L("借","普通預金",330000),L("貸","売上高",330000,"課税売上10%")]),
+  J(9,30,"研修費","研修会社",[L("借","研修費",22000,"課税仕入10%"),L("貸","普通預金",22000)]),
+  J(10,10,"事務所家賃","不動産会社",[L("借","地代家賃",88000,"課税仕入10%"),L("貸","普通預金",88000)]),
+  J(10,24,"申請代行報酬","G社",[L("借","普通預金",264000),L("貸","売上高",264000,"課税売上10%")]),
+  J(11,14,"書籍購入","書店",[L("借","新聞図書費",6600,"課税仕入8%（軽減）"),L("貸","現金",6600)]),
+  J(11,20,"相談料入金","H様",[L("借","普通預金",66000),L("貸","売上高",66000,"課税売上10%")]),
+  J(12,15,"顧問料入金","A社",[L("借","普通預金",330000),L("貸","売上高",330000,"課税売上10%")]),
+  J(12,20,"事務所家賃","不動産会社",[L("借","地代家賃",88000,"課税仕入10%"),L("貸","普通預金",88000)])
+ );
+ S.pending.push(
+  {id:uid(),hash:"sample1-"+uid(),date:y+"-04-02",desc:"振込 カ）サンプル",amount:220000,inst:"淡路信用金庫",cat:"収入 / 事業",memo:""},
+  {id:uid(),hash:"sample2-"+uid(),date:y+"-04-05",desc:"アマゾン 事務用品",amount:-5500,inst:"PayPayカード",cat:"支出 / 日用品",memo:""},
+  {id:uid(),hash:"sample3-"+uid(),date:y+"-04-10",desc:"大阪ガス",amount:-8800,inst:"淡路信用金庫",cat:"支出 / 水道・光熱費",memo:""}
+ );
+ S.rules.push({id:uid(),keyword:"大阪ガス",account:"水道光熱費",tax:"課税仕入10%",partner:"大阪ガス"});
+ S.assets.push({id:uid(),name:"ノートパソコン",date:y+"-04-01",cost:240000,life:4});
+ save();alert("サンプルデータを投入しました");go("dash");
+}
+
+/* ============ Googleドライブ同期 ============ */
+const SYNC_KEY="keiri-sync-v1";
+const DRIVE_FILE_NAME="keiri_data.json";
+const DRIVE_SCOPE="https://www.googleapis.com/auth/drive.file";
+let syncCfg=loadSyncCfg();
+let driveToken=null,driveTokenExp=0,tokenClient=null,syncBusy=false,syncStatus="",autoSyncTimer=null,suppressAutoSync=false;
+function loadSyncCfg(){
+ try{const r=localStorage.getItem(SYNC_KEY);
+  if(r)return Object.assign({clientId:"",auto:false,lastSyncAt:"",lastRemoteModified:"",fileId:"",localModifiedAt:""},JSON.parse(r));
+ }catch(e){}
+ return{clientId:"",auto:false,lastSyncAt:"",lastRemoteModified:"",fileId:"",localModifiedAt:""};
+}
+function saveSyncCfg(){try{localStorage.setItem(SYNC_KEY,JSON.stringify(syncCfg));}catch(e){}}
+function onLocalDataChanged(){
+ syncCfg.localModifiedAt=new Date().toISOString();saveSyncCfg();
+ if(suppressAutoSync||!syncCfg.auto||!driveToken)return;
+ clearTimeout(autoSyncTimer);
+ autoSyncTimer=setTimeout(()=>{driveSave(true).catch(e=>setSyncStatus("自動同期に失敗しました："+e.message));},3000);
+}
+function setSyncStatus(msg){syncStatus=msg;if(view==="data")render();}
+function fmtDT(iso){if(!iso)return"未同期";const d=new Date(iso);
+ return isNaN(d)?iso:d.toLocaleString("ja-JP");}
+function driveConnected(){return !!driveToken&&Date.now()<driveTokenExp;}
+function driveSyncCard(){
+ const cid=esc(syncCfg.clientId||"");
+ const guide=syncCfg.clientId?"":`<p class="mut">クライアントIDが未設定です。Google Cloud Consoleでプロジェクトを作成し、Drive APIを有効化、OAuth同意画面を設定して「ウェブアプリケーション」用のクライアントIDを作成してください。承認済みJavaScript生成元には、このアプリを公開するオリジン（例：https://kubolabo.github.io）を登録します。手順の詳細は「ドライブ同期セットアップ手順.md」を参照してください。なお、file:// で直接開いた場合はGoogle認証が使えないため、GitHub Pages等へ公開してhttpsで開いてください。</p>`;
+ return `<div class="card"><h2>Googleドライブと同期</h2>
+  <p class="mut">同期ファイル「${DRIVE_FILE_NAME}」をGoogleドライブに保存し、パソコン・スマホなど複数の端末で同じデータを使えます。アクセス権限はこのアプリが作成したファイルのみ（drive.file）です。</p>
+  ${guide}
+  <div class="frow">
+   <div style="flex:1;min-width:260px"><label>OAuthクライアントID（ウェブ用）</label>
+    <input id="syncClientId" type="text" value="${cid}" placeholder="xxxxxxxx.apps.googleusercontent.com" style="width:100%"></div>
+   <button class="btn gray" onclick="saveClientId()">クライアントIDを保存</button></div>
+  <div class="frow">
+   <button class="btn" onclick="driveConnect()" ${syncBusy?"disabled":""}>${driveConnected()?"接続済み（再接続）":"Googleアカウントに接続"}</button>
+   <button class="btn gold" onclick="driveSave(false)" ${syncBusy?"disabled":""}>ドライブへ保存</button>
+   <button class="btn" onclick="driveLoad()" ${syncBusy?"disabled":""}>ドライブから読み込む</button>
+   <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--txt)">
+    <input type="checkbox" ${syncCfg.auto?"checked":""} onchange="toggleAutoSync(this.checked)">自動同期（データ変更時に保存）</label></div>
+  <p class="mut">接続状態：${driveConnected()?"接続中":"未接続"} ／ 最終同期日時：${fmtDT(syncCfg.lastSyncAt)}${syncCfg.lastRemoteModified?" ／ ドライブ側更新日時："+fmtDT(syncCfg.lastRemoteModified):""}</p>
+  ${syncStatus?`<p class="mut">${esc(syncStatus)}</p>`:""}
+ </div>`;
+}
+function saveClientId(){
+ const v=document.getElementById("syncClientId").value.trim();
+ syncCfg.clientId=v;saveSyncCfg();tokenClient=null;driveToken=null;
+ setSyncStatus(v?"クライアントIDを保存しました。「Googleアカウントに接続」を押してください。":"クライアントIDを消去しました。");
+}
+function toggleAutoSync(on){
+ syncCfg.auto=!!on;saveSyncCfg();
+ setSyncStatus(on?"自動同期をONにしました。接続中はデータ変更の約3秒後にドライブへ保存します。":"自動同期をOFFにしました。");
+}
+function ensureTokenClient(){
+ if(!syncCfg.clientId)throw new Error("クライアントIDが未設定です。先に設定してください。");
+ if(!(window.google&&google.accounts&&google.accounts.oauth2))
+  throw new Error("Google認証ライブラリを読み込めていません。通信環境を確認し、httpsで開いてください。");
+ if(!tokenClient){
+  tokenClient=google.accounts.oauth2.initTokenClient({
+   client_id:syncCfg.clientId,scope:DRIVE_SCOPE,
+   callback:()=>{},error_callback:()=>{}});
+ }
+ return tokenClient;
+}
+function requestToken(interactive){
+ return new Promise((resolve,reject)=>{
+  let tc;
+  try{tc=ensureTokenClient();}catch(e){reject(e);return;}
+  tc.callback=(resp)=>{
+   if(resp&&resp.access_token){
+    driveToken=resp.access_token;
+    driveTokenExp=Date.now()+Math.max(60,(+resp.expires_in||3600)-60)*1000;
+    resolve(driveToken);
+   }else reject(new Error("Google認証に失敗しました"+(resp&&resp.error?"（"+resp.error+"）":"")));
+  };
+  tc.error_callback=(err)=>reject(new Error("Google認証がキャンセルまたは失敗しました"+(err&&err.type?"（"+err.type+"）":"")));
+  tc.requestAccessToken({prompt:interactive?"consent":""});
+ });
+}
+async function driveConnect(){
+ if(syncBusy)return;syncBusy=true;setSyncStatus("Googleアカウントに接続しています…");
+ try{await requestToken(true);setSyncStatus("接続しました。「ドライブへ保存」または「ドライブから読み込む」を選んでください。");}
+ catch(e){setSyncStatus(e.message);}
+ syncBusy=false;if(view==="data")render();
+}
+async function driveFetch(url,opts){
+ if(!driveConnected())await requestToken(false);
+ opts=opts||{};opts.headers=Object.assign({},opts.headers,{Authorization:"Bearer "+driveToken});
+ let r=await fetch(url,opts);
+ if(r.status===401){ // トークン失効時は一度だけ再取得
+  driveToken=null;await requestToken(false);
+  opts.headers.Authorization="Bearer "+driveToken;
+  r=await fetch(url,opts);
+ }
+ return r;
+}
+async function findDriveFile(){
+ const q=encodeURIComponent("name='"+DRIVE_FILE_NAME+"' and trashed=false");
+ const url="https://www.googleapis.com/drive/v3/files?q="+q+
+  "&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime%20desc&pageSize=10";
+ const r=await driveFetch(url);
+ if(!r.ok)throw new Error("ドライブのファイル検索に失敗しました（"+r.status+"）");
+ const d=await r.json();
+ return (d.files&&d.files[0])||null;
+}
+async function driveSave(auto){
+ if(syncBusy)return;syncBusy=true;
+ try{
+  if(!driveConnected())await requestToken(!auto);
+  const remote=await findDriveFile();
+  // 競合対策：前回同期後にドライブ側が更新されていたら警告
+  if(remote&&syncCfg.lastRemoteModified&&remote.modifiedTime>syncCfg.lastRemoteModified){
+   const msg="ドライブ側のデータが、前回同期（"+fmtDT(syncCfg.lastSyncAt)+"）より新しく更新されています（ドライブ更新日時："+fmtDT(remote.modifiedTime)+"）。\n"+
+    "このまま保存すると、ドライブ側の新しいデータを上書きします。続けますか？\n"+
+    "（他の端末の変更を取り込みたい場合はキャンセルして「ドライブから読み込む」を実行してください）";
+   if(auto){setSyncStatus("自動同期を中止しました：ドライブ側に新しいデータがあります。データ管理画面で確認してください。");return;}
+   if(!confirm(msg)){setSyncStatus("保存を中止しました。");return;}
+  }
+  const body=JSON.stringify(S);
+  let r;
+  if(remote){
+   r=await driveFetch("https://www.googleapis.com/upload/drive/v3/files/"+encodeURIComponent(remote.id)+
+    "?uploadType=media&fields=id,name,modifiedTime",
+    {method:"PATCH",headers:{"Content-Type":"application/json; charset=UTF-8"},body});
+  }else{
+   const boundary="keiri_"+Math.random().toString(36).slice(2);
+   const multipart="--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+
+    JSON.stringify({name:DRIVE_FILE_NAME,mimeType:"application/json"})+"\r\n"+
+    "--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+
+    body+"\r\n--"+boundary+"--";
+   r=await driveFetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime",
+    {method:"POST",headers:{"Content-Type":"multipart/related; boundary="+boundary},body:multipart});
+  }
+  if(!r.ok)throw new Error("ドライブへの保存に失敗しました（"+r.status+"）");
+  const saved=await r.json().catch(()=>({}));
+  syncCfg.fileId=saved.id||(remote&&remote.id)||syncCfg.fileId;
+  syncCfg.lastRemoteModified=saved.modifiedTime||new Date().toISOString();
+  syncCfg.lastSyncAt=new Date().toISOString();saveSyncCfg();
+  setSyncStatus((auto?"自動同期":"ドライブへ保存")+"が完了しました（"+fmtDT(syncCfg.lastSyncAt)+"）。");
+ }catch(e){
+  if(auto)throw e;
+  setSyncStatus(e.message);
+ }finally{syncBusy=false;if(view==="data")render();}
+}
+async function driveLoad(){
+ if(syncBusy)return;syncBusy=true;
+ try{
+  if(!driveConnected())await requestToken(true);
+  const remote=await findDriveFile();
+  if(!remote){setSyncStatus("ドライブに「"+DRIVE_FILE_NAME+"」が見つかりません。先に「ドライブへ保存」を実行してください。");return;}
+  const r=await driveFetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(remote.id)+"?alt=media");
+  if(!r.ok)throw new Error("ドライブからの読み込みに失敗しました（"+r.status+"）");
+  const d=await r.json();
+  if(!d||!d.accounts||!d.journals)throw new Error("ドライブ側データの形式が違います。");
+  const msg="ドライブのデータ（更新日時："+fmtDT(remote.modifiedTime)+"／仕訳 "+d.journals.length+"件）で、現在のデータを上書きしますか？";
+  if(!confirm(msg)){setSyncStatus("読み込みを中止しました。");return;}
+  suppressAutoSync=true;
+  S=Object.assign(blank(),d);save();
+  suppressAutoSync=false;
+  syncCfg.fileId=remote.id;
+  syncCfg.lastRemoteModified=remote.modifiedTime||"";
+  syncCfg.lastSyncAt=new Date().toISOString();saveSyncCfg();
+  setSyncStatus("ドライブから読み込みました（"+fmtDT(syncCfg.lastSyncAt)+"）。");
+ }catch(e){suppressAutoSync=false;setSyncStatus(e.message);}
+ finally{syncBusy=false;render();}
+}
+
+render();
+</script>
+</body>
+</html>
