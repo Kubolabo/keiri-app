@@ -769,8 +769,81 @@ RENDER.data=function(){
    <button class="btn gold" onclick="loadSample()">サンプルデータを投入（デモ用）</button>
    <button class="btn danger" onclick="clearAll()">全データを初期化</button></div>
   <p class="mut">現在のデータ：仕訳 ${S.journals.length}件 ／ 未処理 ${S.pending.length}件 ／ 勘定科目 ${S.accounts.length}件 ／ ルール ${S.rules.length}件 ／ 固定資産 ${S.assets.length}件</p></p></div>
+ ${chouhyouCard()}
  ${driveSyncCard()}`;
 };
+
+/* ============ 帳票アプリのデータ取り込み ============ */
+let chouhyouCandidates=null,chouhyouResult="";
+const CHOUHYOU_BANK="淡路信金（法人） 019 神戸支店 普通預金 ***8605";
+function chouhyouCard(){
+ let list="";
+ if(chouhyouCandidates){
+  if(!chouhyouCandidates.length)list=`<p class="mut">取り込み候補はありません（入金日・着手金の入った案件がありません）。</p>`;
+  else list=`<table><tr><th></th><th>日付</th><th>種別</th><th>摘要</th><th>金額</th><th>状態</th></tr>
+   ${chouhyouCandidates.map((c,i)=>`<tr>
+    <td><input type="checkbox" class="chouhyou-check" data-i="${i}" ${c.done?"disabled":"checked"}></td>
+    <td>${esc(c.date)}</td><td>${esc(c.kind)}</td><td>${esc(c.desc)}</td>
+    <td style="text-align:right">${yen(c.amount)}</td>
+    <td>${c.done?"取込済み":"未取込"}</td></tr>`).join("")}</table>
+   <div class="frow"><button class="btn" onclick="registerChouhyou()">選択した候補を仕訳に登録</button></div>`;
+ }
+ return `<div class="card"><h2>帳票アプリのデータ取り込み</h2>
+  <p class="mut">オフィスプラスワン帳票のデータJSON（office_plus_one_data*.json）を選ぶと、入金済み案件の報酬と着手金を取り込み候補として表示します。キャンセル案件と取込済みのものは除外されます。</p>
+  <div class="frow"><div><label>帳票データJSON</label>
+   <input type="file" accept=".json" onchange="importChouhyou(this)"></div></div>
+  ${chouhyouResult?`<p>${esc(chouhyouResult)}</p>`:""}${list}</div>`;
+}
+function importChouhyou(input){
+ const f=input.files[0];if(!f)return;
+ const r=new FileReader();
+ r.onload=()=>{
+  let d;try{d=JSON.parse(r.result);}catch(e){alert("JSONを読み込めませんでした");return;}
+  if(!d||!Array.isArray(d.cases)){alert("帳票データの形式ではありません（casesがありません）");return;}
+  const cust={};(d.customers||[]).forEach(c=>{cust[c.custId]=c.name||"";});
+  const doneDesc=new Set(S.journals.map(j=>j.desc||""));
+  const cands=[];
+  d.cases.forEach(c=>{
+   if(c.status==="キャンセル")return;
+   const num=String(c.caseNumber||""),name=cust[c.custId]||"",subj=c.subject||"";
+   const reward=(c.rewards||[]).reduce((s,x)=>s+(+x.amount||0),0);
+   if(c.receiptDate&&reward>0){
+    const desc=`${num} ${name} ${subj} 報酬入金`.replace(/\s+/g," ").trim();
+    cands.push({date:String(c.receiptDate).slice(0,10),kind:"報酬入金",amount:reward,desc,
+     done:[...doneDesc].some(x=>x.includes(num)&&x.includes("報酬入金"))});
+   }
+   if(c.depositDate&&(+c.depositAmount||0)>0){
+    const desc=`${num} ${name} ${subj} 着手金`.replace(/\s+/g," ").trim();
+    cands.push({date:String(c.depositDate).slice(0,10),kind:"着手金",amount:+c.depositAmount,desc,
+     done:[...doneDesc].some(x=>x.includes(num)&&x.includes("着手金"))});
+   }
+  });
+  cands.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
+  chouhyouCandidates=cands;chouhyouResult="";
+  render();
+ };
+ r.readAsText(f);
+}
+function registerChouhyou(){
+ if(!chouhyouCandidates)return;
+ const checks=[...document.querySelectorAll(".chouhyou-check")].filter(x=>x.checked);
+ if(!checks.length){alert("登録する候補が選択されていません");return;}
+ const ensure=(name,cat)=>{if(!S.accounts.some(a=>a.name===name))S.accounts.push({name,cat});};
+ ensure(CHOUHYOU_BANK,"資産");ensure("売上高","収益");ensure("前受金","負債");
+ let n=0;
+ checks.forEach(x=>{
+  const c=chouhyouCandidates[+x.dataset.i];if(!c||c.done)return;
+  const credit=c.kind==="着手金"?"前受金":"売上高";
+  const tax=c.kind==="着手金"?"対象外":"課税売上10%";
+  S.journals.push({id:uid(),date:c.date,desc:c.desc,lines:[
+   {side:"借",account:CHOUHYOU_BANK,amount:c.amount,tax:"対象外"},
+   {side:"貸",account:credit,amount:c.amount,tax}]});
+  c.done=true;n++;
+ });
+ save();
+ chouhyouResult=`${n}件を仕訳に登録しました。`;
+ render();
+}
 
 /* ============ freee仕訳帳CSVインポート ============ */
 let freeeImportResult="";
