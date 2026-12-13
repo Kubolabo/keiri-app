@@ -84,8 +84,123 @@ let view="dash";
 /* ============ 状態 ============ */
 function blank(){return{year:new Date().getFullYear(),accounts:STD_ACCOUNTS.map(a=>({name:a[0],cat:a[1]})),
  pending:[],journals:[],rules:[],assets:[],seen:{},opening:{},seededRules:{},tax:{start:"2026-04-01",method:"2wari"}};}
-let S=load();ensureInitialRules();
+let S=load();
 // 初期ルール: 三井住友銀行への駐車場料金の入金（16,500/17,600/19,800円）は売上ではなく預り金
+// 2026年分の仕訳帳（1,699件）の摘要パターンから予測した初期ルール。
+// 繰り返し現れ、勘定科目がほぼ一意に決まるものだけを入れた（2026-12-14追加）。
+// noteの件数は2026年分仕訳帳での出現回数。ユーザーが編集・削除でき、削除しても復活しない。
+const PREDICTED_RULES=[
+ // 駐車場料金の預かり（既存の16,500/17,600/19,800円以外の定額分）
+ {id:"pred-parking-azukari-2",keyword:"",inst:"三井住友",amounts:[13200,14300,15400],
+  incomeOnly:true,account:"預り金",tax:"対象外",partner:"",
+  note:"駐車場料金の預かり・定額分（2026年実績16/17件が預り金）"},
+ // 書籍・デジタルコンテンツ（Amazon.co.jp本体より先に判定する）
+ {id:"pred-amazon-downloads",keyword:"amazon downloads",expenseOnly:true,
+  account:"新聞図書費",tax:"課税仕入10%",partner:"Amazon",note:"2026年実績22件すべて新聞図書費"},
+ {id:"pred-kindle",keyword:"kindle",expenseOnly:true,
+  account:"新聞図書費",tax:"課税仕入10%",partner:"Amazon",note:"2026年実績8件すべて新聞図書費"},
+ {id:"pred-amazon-music",keyword:"amazon music",expenseOnly:true,
+  account:"新聞図書費",tax:"課税仕入10%",partner:"Amazon",note:"2026年実績8件すべて新聞図書費"},
+ {id:"pred-amazon-prime",keyword:"amazonプライム会費",expenseOnly:true,
+  account:"雑費",tax:"課税仕入10%",partner:"Amazon",note:"2026年実績1件・雑費"},
+ {id:"pred-amazon-cojp",keyword:"amazon.co.jp",expenseOnly:true,
+  account:"消耗品費",tax:"課税仕入10%",partner:"Amazon",note:"2026年実績121件すべて消耗品費。書籍・私物は登録時に直すこと"},
+ // 通信費
+ {id:"pred-dmm",keyword:"dmm",expenseOnly:true,
+  account:"通信費",tax:"課税仕入10%",partner:"DMM",note:"2026年実績39件すべて通信費"},
+ {id:"pred-gmo-bb",keyword:"gmoとくとくbb",expenseOnly:true,
+  account:"通信費",tax:"課税仕入10%",partner:"GMOとくとくBB",note:"2026年実績12件すべて通信費"},
+ {id:"pred-google-workspace",keyword:"google workspace",expenseOnly:true,
+  account:"通信費",tax:"課税仕入10%",partner:"Google",note:"2026年実績12件すべて通信費"},
+ {id:"pred-google-play-japan",keyword:"google play japan",expenseOnly:true,
+  account:"通信費",tax:"課税仕入10%",partner:"Google",note:"2026年実績13件中12件が通信費"},
+ {id:"pred-google-one",keyword:"google one",expenseOnly:true,
+  account:"通信費",tax:"課税仕入10%",partner:"Google",note:"2026年実績7件すべて通信費"},
+ {id:"pred-umobile",keyword:"umobile",expenseOnly:true,
+  account:"通信費",tax:"課税仕入10%",partner:"y.u mobile",note:"2026年実績3件すべて通信費"},
+ // 広告宣伝費
+ {id:"pred-google-ads",keyword:"google ads",expenseOnly:true,
+  account:"広告宣伝費",tax:"課税仕入10%",partner:"Google",note:"2026年実績1件・広告宣伝費"},
+ {id:"pred-sfida-cross",keyword:"スフィーダクロス",expenseOnly:true,
+  account:"広告宣伝費",tax:"課税仕入10%",partner:"",note:"2026年実績22件すべて広告宣伝費"},
+ {id:"pred-mf-kessai",keyword:"マネーフォワードケッサイ",expenseOnly:true,
+  account:"広告宣伝費",tax:"課税仕入10%",partner:"マネーフォワードケッサイ",note:"2026年実績8件すべて広告宣伝費"},
+ // 水道光熱費・地代家賃・リース・借入返済
+ {id:"pred-octopus-energy",keyword:"オクトパスエナジー",expenseOnly:true,
+  account:"水道光熱費",tax:"課税仕入10%",partner:"オクトパスエナジー",note:"2026年実績11件すべて水道光熱費"},
+ {id:"pred-osaka-gas",keyword:"大阪ガス",expenseOnly:true,
+  account:"水道光熱費",tax:"課税仕入10%",partner:"大阪ガス",note:"2026年実績なし（今後のガス料金用に予測）"},
+ {id:"pred-yachintou",keyword:"ヤチントウ",amounts:[35365],expenseOnly:true,
+  account:"地代家賃",tax:"課税仕入10%",partner:"",note:"2026年実績11件すべて地代家賃・定額35,365円"},
+ {id:"pred-orico",keyword:"オリコ",amounts:[14000],expenseOnly:true,
+  account:"リース料",tax:"課税仕入10%",partner:"オリコ",note:"2026年実績11件すべてリース料・定額14,000円"},
+ {id:"pred-shosho-kashitsuke",keyword:"証書貸付",expenseOnly:true,
+  account:"長期借入金",tax:"対象外",partner:"",note:"2026年実績11件すべて長期借入金の返済"},
+ // 租税公課・諸会費・保険料・手数料・交通費
+ {id:"pred-minji-houmu",keyword:"ミンジホウムキョウカイ",expenseOnly:true,
+  account:"租税公課",tax:"対象外",partner:"民事法務協会",note:"2026年実績14件すべて租税公課"},
+ {id:"pred-gyoseishoshi-kai-exp",keyword:"ギョウセイショシカイ",expenseOnly:true,
+  account:"諸会費",tax:"課税仕入10%",partner:"行政書士会",note:"2026年実績・出金2件すべて諸会費"},
+ {id:"pred-gyoseishoshi-kai-inc",keyword:"ギョウセイショシカイ",incomeOnly:true,
+  account:"売上高",tax:"課税売上10%",partner:"行政書士会",note:"2026年実績・入金3件中2件が売上高（1件は雑収入）"},
+ {id:"pred-kcci-kaihi",keyword:"kcciカイヒ",expenseOnly:true,
+  account:"諸会費",tax:"課税仕入10%",partner:"",note:"2026年実績1件・諸会費"},
+ {id:"pred-tanki-hoken",keyword:"タンキホケン",expenseOnly:true,
+  account:"保険料",tax:"対象外",partner:"",note:"2026年実績1件・保険料"},
+ {id:"pred-secom-trust",keyword:"セコムトラスト",expenseOnly:true,
+  account:"支払手数料",tax:"課税仕入10%",partner:"セコムトラストシステムズ",note:"2026年実績1件・支払手数料（電子証明書）"},
+ {id:"pred-tesuryo",keyword:"手数料",expenseOnly:true,
+  account:"支払手数料",tax:"課税仕入10%",partner:"",note:"2026年実績5件すべて支払手数料"},
+ {id:"pred-touch-kotsu",keyword:"タッチ決済交通利用",expenseOnly:true,
+  account:"旅費交通費",tax:"課税仕入10%",partner:"",note:"2026年実績1件・旅費交通費"},
+ // 消耗品費（店舗）
+ {id:"pred-daiso",keyword:"ダイソー",expenseOnly:true,
+  account:"消耗品費",tax:"課税仕入10%",partner:"ダイソー",note:"2026年実績16件すべて消耗品費"},
+ {id:"pred-cocokara",keyword:"ココカラファイン",expenseOnly:true,
+  account:"消耗品費",tax:"課税仕入10%",partner:"ココカラファイン",note:"2026年実績9件すべて消耗品費"},
+ {id:"pred-sugi-drug",keyword:"スギドラッグ",expenseOnly:true,
+  account:"消耗品費",tax:"課税仕入10%",partner:"スギドラッグ",note:"2026年実績4件すべて消耗品費"},
+ {id:"pred-life-kobe-ekimae",keyword:"ライフ神戸駅前",expenseOnly:true,
+  account:"消耗品費",tax:"課税仕入10%",partner:"ライフ神戸駅前店",note:"2026年実績8件すべて消耗品費（他店舗は事業主貸のため店舗限定）"},
+ // 会議費・交際費・福利厚生費
+ {id:"pred-doutor",keyword:"ドトールコーヒー",expenseOnly:true,
+  account:"会議費",tax:"課税仕入10%",partner:"ドトールコーヒー",note:"2026年実績4件すべて会議費"},
+ {id:"pred-starbucks",keyword:"スターバックス",expenseOnly:true,
+  account:"会議費",tax:"課税仕入10%",partner:"スターバックス",note:"2026年実績2件すべて会議費"},
+ {id:"pred-tullys",keyword:"タリーズコーヒー",expenseOnly:true,
+  account:"会議費",tax:"課税仕入10%",partner:"タリーズコーヒー",note:"2026年実績2件すべて会議費"},
+ {id:"pred-saizeriya",keyword:"サイゼリヤ",expenseOnly:true,
+  account:"交際費",tax:"課税仕入10%",partner:"サイゼリヤ",note:"2026年実績7件すべて交際費"},
+ {id:"pred-daiichi-sankyo",keyword:"第一三共ヘルスケア",expenseOnly:true,
+  account:"福利厚生費",tax:"課税仕入10%",partner:"第一三共ヘルスケア",note:"2026年実績3件すべて福利厚生費"},
+ // 事業主貸（私的支出として処理されてきたもの）
+ {id:"pred-maruhachi",keyword:"マルハチ",expenseOnly:true,
+  account:"事業主貸",tax:"対象外",partner:"マルハチ",note:"2026年実績45件中44件が事業主貸"},
+ {id:"pred-sandy",keyword:"サンディ",expenseOnly:true,
+  account:"事業主貸",tax:"対象外",partner:"サンディ",note:"2026年実績30件すべて事業主貸"},
+ {id:"pred-mcdonalds",keyword:"マクドナルド",expenseOnly:true,
+  account:"事業主貸",tax:"対象外",partner:"マクドナルド",note:"2026年実績13件すべて事業主貸"},
+ {id:"pred-sukiya",keyword:"すき家",expenseOnly:true,
+  account:"事業主貸",tax:"対象外",partner:"すき家",note:"2026年実績7件すべて事業主貸"},
+ {id:"pred-gakkou-shohi",keyword:"ガッコウショヒ",expenseOnly:true,
+  account:"事業主貸",tax:"対象外",partner:"",note:"2026年実績8件すべて事業主貸（学校諸費）"},
+ {id:"pred-famipay",keyword:"famipay",expenseOnly:true,
+  account:"事業主貸",tax:"対象外",partner:"",note:"2026年実績11件すべて事業主貸"},
+ {id:"pred-sbi-tsumitate",keyword:"sbi証券投信積立",expenseOnly:true,
+  account:"事業主貸",tax:"対象外",partner:"SBI証券",note:"2026年実績4件すべて事業主貸"},
+ {id:"pred-point-expire",keyword:"期間限定ポイント",expenseOnly:true,
+  account:"事業主貸",tax:"対象外",partner:"",note:"2026年実績5件すべて事業主貸"},
+ {id:"pred-card-725",keyword:"カード(725)",expenseOnly:true,
+  account:"事業主貸",tax:"対象外",partner:"",note:"2026年実績・出金27件すべて事業主貸（ATM出金）"},
+ // カード利用代金の引き落とし（負債の返済）
+ {id:"pred-smcc-card-pay",keyword:"ミツイスミトモカード",expenseOnly:true,
+  account:"三井住友VISAカード",tax:"対象外",partner:"三井住友カード",note:"2026年実績31件中30件がカード代金の引き落とし"},
+ {id:"pred-smcc-card-pay2",keyword:"三井住友カード",expenseOnly:true,
+  account:"三井住友VISAカード",tax:"対象外",partner:"三井住友カード",note:"2026年実績2件すべてカード代金の引き落とし"},
+ // 入金
+ {id:"pred-risoku",keyword:"利息",incomeOnly:true,
+  account:"受取利息",tax:"対象外",partner:"",note:"2026年実績4件すべて受取利息"},
+];
 function ensureInitialRules(){
  if(!S.seededRules)S.seededRules={};
  if(!S.rules)S.rules=[];
@@ -95,7 +210,35 @@ function ensureInitialRules(){
     amounts:[16500,17600,19800],incomeOnly:true,account:"預り金",tax:"対象外",partner:"",
     note:"駐車場料金の預かり（初期ルール）"});
   S.seededRules.parkingAzukari=true;}
+ // 2026年分仕訳帳から予測した初期ルール。既存ルール（ユーザーの編集・学習分）と
+ // 同じキーワード・同じ向きのものがある場合はそちらを優先し、追加しない。
+ // 既存ルールの後ろに足すので、判定でも既存ルールが先に当たる。
+ if(!S.seededRules.predicted2026){
+  const dirOf=r=>r.incomeOnly?"in":(r.expenseOnly?"out":"both");
+  PREDICTED_RULES.forEach(pr=>{
+   if(S.rules.some(r=>r.id===pr.id))return;
+   if(pr.keyword&&S.rules.some(r=>r.keyword&&normRuleText(r.keyword)===normRuleText(pr.keyword)
+     &&(dirOf(r)==="both"||dirOf(r)===dirOf(pr))))return;
+   if(!pr.keyword&&pr.amounts&&S.rules.some(r=>r.inst&&normRuleText(pr.inst).includes(normRuleText(r.inst))
+     &&r.amounts&&r.amounts.some(a=>pr.amounts.includes(a))))return;
+   S.rules.push(Object.assign({},pr));});
+  S.seededRules.predicted2026=true;}
 }
+// ルール照合用の正規化: 全角/半角・大文字小文字・小さい仮名・空白や記号の表記ゆれを吸収する
+function normRuleText(s){
+ const small={"ァ":"ア","ィ":"イ","ゥ":"ウ","ェ":"エ","ォ":"オ","ッ":"ツ","ャ":"ヤ","ュ":"ユ","ョ":"ヨ","ヮ":"ワ",
+  "ぁ":"あ","ぃ":"い","ぅ":"う","ぇ":"え","ぉ":"お","っ":"つ","ゃ":"や","ゅ":"ゆ","ょ":"よ","ゎ":"わ"};
+ const sei="カキクケコサシスセソタチツテトハヒフヘホウかきくけこさしすせそたちつてとはひふへほう";
+ const daku="ガギグゲゴザジズゼゾダヂヅデドバビブベボヴがぎぐげござじずぜぞだぢづでどばびぶべぼゔ";
+ const han="パピプペポぱぴぷぺぽ";
+ return String(s==null?"":s).normalize("NFKC").toLowerCase().replace(/[\s　]/g,"")
+  .replace(/([カキクケコサシスセソタチツテトハヒフヘホウかきくけこさしすせそたちつてとはひふへほう])\u3099/g,
+   (m,c)=>daku[sei.indexOf(c)]||c)
+  .replace(/([ハヒフヘホはひふへほ])\u309a/g,(m,c)=>han["ハヒフヘホはひふへほ".indexOf(c)]||c)
+  .replace(/[ァィゥェォッャュョヮぁぃぅぇぉっゃゅょゎ]/g,c=>small[c])
+  .replace(/[\s　\-－−ー・/／＊*]/g,"");
+}
+ensureInitialRules();
 function load(){try{const r=localStorage.getItem(LS_KEY);if(r)return Object.assign(blank(),JSON.parse(r));}catch(e){}return blank();}
 function save(){localStorage.setItem(LS_KEY,JSON.stringify(S));if(typeof onLocalDataChanged==="function")onLocalDataChanged();}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7);}
@@ -399,9 +542,10 @@ function importMFCSV(input){
 }
 function ruleMatches(r,tx){
  if(r.incomeOnly&&!(tx.amount>0))return false;
+ if(r.expenseOnly&&!(tx.amount<0))return false;
  if(r.amounts&&r.amounts.length&&!r.amounts.includes(Math.abs(tx.amount)))return false;
- if(r.inst&&!String(tx.inst||"").includes(r.inst))return false;
- if(r.keyword&&!String(tx.desc||"").includes(r.keyword))return false;
+ if(r.inst&&!normRuleText(tx.inst).includes(normRuleText(r.inst)))return false;
+ if(r.keyword&&!normRuleText(tx.desc).includes(normRuleText(r.keyword)))return false;
  return !!(r.keyword||r.inst||(r.amounts&&r.amounts.length));
 }
 function suggest(tx){
@@ -985,13 +1129,13 @@ function importFreeeAccounts(input){
 RENDER.rules=function(){
  const cond=r=>[r.keyword?`摘要に「${r.keyword}」`:"",r.inst?`口座に「${r.inst}」`:"",
   r.amounts&&r.amounts.length?`金額 ${r.amounts.map(a=>yen(a)).join("／")}円`:"",
-  r.incomeOnly?"入金のみ":""].filter(Boolean).join("・")||"（条件なし）";
+  r.incomeOnly?"入金のみ":"",r.expenseOnly?"出金のみ":""].filter(Boolean).join("・")||"（条件なし）";
  const rows=S.rules.map(r=>`<tr><td>${esc(cond(r))}${r.note?`<div class="mut">${esc(r.note)}</div>`:""}</td><td>${esc(r.account)}</td>
   <td>${esc(r.tax)}</td><td>${esc(r.partner||"")}</td>
   <td style="white-space:nowrap"><button class="btn sm gray" onclick="editRule('${r.id}')">編集</button>
   <button class="btn sm danger" onclick="delRule('${r.id}')">削除</button></td></tr>`).join("");
  return `<div class="card"><h2>ルールの追加・編集</h2>
-  <p class="mut">未処理取引が条件に合うと、勘定科目・税区分・取引先を自動提案します（登録済みの仕訳は書き換えません）。キーワード・金融機関・金額のいずれか1つ以上を入れてください。金額はカンマ区切りで複数指定できます。未処理取引を登録すると、その内容でも自動学習します。初期ルールとして「三井住友銀行への16,500円・17,600円・19,800円の入金＝預り金（駐車場料金の預かり）」が入っています。</p>
+  <p class="mut">未処理取引が条件に合うと、勘定科目・税区分・取引先を自動提案します（登録済みの仕訳は書き換えません）。キーワード・金融機関・金額のいずれか1つ以上を入れてください。金額はカンマ区切りで複数指定できます。未処理取引を登録すると、その内容でも自動学習します。初期ルールとして、駐車場料金の預かり（16,500円・17,600円・19,800円などの入金＝預り金）のほか、2026年分の仕訳帳から予測したルール（Amazon・DMM・Google等の通信費や消耗品費、家賃・リース料・借入返済、スーパー等の事業主貸など）が入っています。各ルールの根拠は一覧の条件の下に表示します。合わないものは編集・削除してください（削除しても復活しません）。</p>
   <div class="frow">
    <div><label>キーワード（摘要に含まれる文字）</label><input id="rl-kw" style="width:200px"></div>
    <div><label>金融機関（口座名に含まれる文字）</label><input id="rl-inst" style="width:160px" placeholder="例：三井住友"></div>
@@ -1000,6 +1144,7 @@ RENDER.rules=function(){
    <div><label>税区分</label><select id="rl-tax">${taxOptions("課税仕入10%")}</select></div>
    <div><label>取引先</label><input id="rl-partner"></div>
    <div><label>入金のみ</label><input type="checkbox" id="rl-income"></div>
+   <div><label>出金のみ</label><input type="checkbox" id="rl-expense"></div>
    <button class="btn gold" id="rl-submit" onclick="addRule()">追加</button>
    <button class="btn gray" id="rl-cancel" style="display:none" onclick="cancelEditRule()">編集をやめる</button></div></div>
  <div class="card"><h2>ルール一覧（${S.rules.length}件）</h2>
@@ -1014,6 +1159,7 @@ function addRule(){
   .map(v=>parseInt(v.replace(/[^0-9]/g,""),10)).filter(v=>v>0);
  if(!keyword&&!inst&&!amounts.length){alert("キーワード・金融機関・金額のいずれかを入れてください");return;}
  const data={keyword,inst,amounts,incomeOnly:document.getElementById("rl-income").checked,
+  expenseOnly:document.getElementById("rl-expense").checked,
   account:document.getElementById("rl-acct").value,
   tax:document.getElementById("rl-tax").value,partner:document.getElementById("rl-partner").value};
  if(editingRuleId){const r=S.rules.find(x=>x.id===editingRuleId);if(r)Object.assign(r,data);editingRuleId=null;}
@@ -1029,6 +1175,7 @@ function editRule(id){
  document.getElementById("rl-tax").value=r.tax;
  document.getElementById("rl-partner").value=r.partner||"";
  document.getElementById("rl-income").checked=!!r.incomeOnly;
+ document.getElementById("rl-expense").checked=!!r.expenseOnly;
  document.getElementById("rl-submit").textContent="更新";
  document.getElementById("rl-cancel").style.display="";
  window.scrollTo(0,0);
